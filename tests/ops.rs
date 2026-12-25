@@ -289,3 +289,9 @@ fn operations_round_trip_their_names() {
     }
     assert!("hnut".parse::<Op>().is_err());
 }
+
+#[test]
+#[should_panic(expected = "generate needs length >= 1")]
+fn generate_requires_a_positive_length() {
+    generate(&mut Rng::new(1), 0);
+}

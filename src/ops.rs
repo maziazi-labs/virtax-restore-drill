@@ -160,7 +160,9 @@ pub fn shard(sequences: Vec<Vec<Op>>, k: usize, n: usize) -> Vec<Vec<Op>> {
 }
 
 /// Random operations of `length` that always have a `capture`, like `spike/search.ts`.
+/// Requires `length >= 1`: an empty sequence can never contain a `capture`.
 pub fn generate(random: &mut Rng, length: usize) -> Vec<Op> {
+    debug_assert!(length > 0, "generate needs length >= 1");
     loop {
         let mut sequence = Vec::with_capacity(length);
         let mut plugged = false;
