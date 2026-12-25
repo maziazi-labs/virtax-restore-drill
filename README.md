@@ -36,7 +36,7 @@ node spike/hunt.mjs search --seed 1 --seconds 480
 node spike/hunt.mjs replay capture capture plug
 ```
 
-It has not found anything on virtax yet. Its tests run against made-up clusters with known bugs: `node --test spike/`.
+It has not found anything on virtax yet. Its tests run against made-up clusters with known bugs: `node --test spike/search.test.mjs`.
 
 ## Run it
 

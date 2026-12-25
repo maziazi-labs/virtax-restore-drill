@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - run: shellcheck -x -P SCRIPTDIR scripts/*.sh test/*.sh
       - run: test/run.sh
-      - run: node --test spike/
+      - run: node --test spike/search.test.mjs
 
   virtax:
     needs: scripts
