@@ -1,0 +1,88 @@
+# Runs real virtax on a GitHub-hosted runner (nested KVM), one fresh single-node cluster per job.
+# `at-once` and `control` describe a bug of 0.1.20: a release that fixes #2058 turns `at-once` red.
+name: virtax
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: virtax release
+        default: 0.1.20
+      tries:
+        description: Tries for each arm of the #2058 reproduction
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: virtax-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: shellcheck -x -P SCRIPTDIR scripts/*.sh test/*.sh
+      - run: test/run.sh
+
+  virtax:
+    needs: scripts
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [smoke, at-once, control]
+    env:
+      VIRTAX_VERSION: ${{ inputs.version || '0.1.20' }}
+      TRIES: ${{ inputs.tries || '3' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install virtax
+        timeout-minutes: 8
+        run: |
+          uname -r; nproc; free -h; df -h /
+          scripts/virtax-up.sh
+
+      - name: Capture, isolated fork, cleanup
+        if: matrix.check == 'smoke'
+        timeout-minutes: 6
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          scripts/smoke.sh
+
+      - name: Reproduce boxd-sh/virtax#2058
+        if: matrix.check != 'smoke'
+        timeout-minutes: 15
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          scripts/dead-point.sh "$CHECK"
+
+      - name: Logs of virtax
+        if: failure()
+        run: |
+          sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+          sudo dmesg | tail -n 40 || true
+
+      # results/ only: .virtax/ holds the cluster's keys.
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.check != 'smoke'
+        with:
+          name: results-${{ matrix.check }}
+          path: results/
+          if-no-files-found: ignore

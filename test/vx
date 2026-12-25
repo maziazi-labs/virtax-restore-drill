@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# A stand-in for vx that answers what dead-point.sh and smoke.sh ask. It tests the scripts, never virtax.
+# FAKE: healthy | dead (#2058 on the second point) | full (no room for it) | lost-disk (its disk lacks the file)
+#       | leaky (a fork reaches the outside)
+set -euo pipefail
+dir=${FAKE_DIR:?}
+echo "$*" >>"$dir/calls"
+new() { local n; n=$(mktemp "$dir/$1_XXXXXX"); basename "$n"; }
+name=''; point=''; label=none; prev=''
+for word in "$@"; do
+    case $prev in --name) name=$word ;; --point) point=$word ;; --label) label=${word#drill=} ;; esac
+    prev=$word
+done
+case "$1 $2" in
+"network create" | "disk create" | "disk from-image") echo "{\"id\":\"$(new "${1:0:3}")\"}" ;;
+"disk copy") d=$(new dsk); echo "$3" >"$dir/$d"; echo "{\"id\":\"$d\"}" ;;
+"machine capture") p=$(new pnt); echo "$name" >"$dir/$p"; echo "{\"id\":\"$p\"}" ;;
+"point get") echo "{\"disks\":[{\"name\":\"boot\",\"disk\":\"of-$(cat "$dir/$3")\"}]}" ;;
+"machine create")
+    m=$(new mch)
+    kind=source
+    case $name in *-first | *-second | *-cold | *-fork) kind=${name##*-} ;; esac
+    if [ -n "$point" ]; then warm=yes; else warm=no; fi
+    printf '%s %s %s\n' "$kind" "$warm" "$label" >"$dir/$m"
+    echo "{\"id\":\"$m\"}"
+    ;;
+"machine get")
+    read -r kind _ label <"$dir/$3"
+    case ${FAKE:?}-$kind in
+    dead-second) echo '{"phase":"stopped","waiting":"the vmm refused to start the machine: the machine cannot be built on this worker: the state has 6 devices where the machine has 5"}' ;;
+    full-second) echo '{"phase":"stopped","waiting":"no worker has room"}' ;;
+    *) echo "{\"phase\":\"running\",\"labels\":{\"drill\":\"$label\"}}" ;;
+    esac
+    ;;
+"machine exec")
+    read -r kind _ _ <"$dir/$4"
+    case "$*" in
+    *"echo "*">/proof"*) sed -n 's/.*echo \([^ ]*\) >.*/\1/p' <<<"$*" >"$dir/proof" ;;
+    *"cat /proof") if [ "$FAKE-$kind" = lost-disk-cold ]; then exit 1; else cat "$dir/proof"; fi ;;
+    *wget*) [ "$kind" = source ] || [ "$FAKE" = leaky ] ;;
+    esac
+    ;;
+esac

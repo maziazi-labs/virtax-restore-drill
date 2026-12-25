@@ -1,0 +1,4 @@
+# The cluster's root secrets live here.
+.virtax/
+.virtax-state/
+results/
