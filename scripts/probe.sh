@@ -28,15 +28,17 @@ fork=''
 fork_boot=''
 fail_boot=''
 fail_machine=''
+called_boot=''
+called_machine=''
 big_text=''
 big_json=''
 point_ids=''
 
 tidy() {
-    for name in "$fork" "$fail_machine" "$machine" "$big_text" "$big_json"; do
+    for name in "$fork" "$fail_machine" "$called_machine" "$machine" "$big_text" "$big_json"; do
         [ -z "$name" ] || drop_machine "$name"
     done
-    for disk in "$extra" "$boot" "$disk_image" "$fork_boot" "$fail_boot"; do
+    for disk in "$extra" "$boot" "$disk_image" "$fork_boot" "$fail_boot" "$called_boot"; do
         [ -z "$disk" ] || vx disk remove "$disk" >/dev/null 2>&1 || true
     done
     for network in "$net" "$isolated"; do
@@ -126,10 +128,14 @@ fi
 # 2. What vx prints when VIRTAX_API cannot be reached ---------------------------------------------------------
 
 start_sample api-unreachable.json "What vx prints when VIRTAX_API cannot be reached"
-run_to "$sample_runs" "vx node list with an unreachable VIRTAX_API" \
+run_to "$sample_runs" "vx node list with a VIRTAX_API that cannot be looked up in DNS" \
     env VIRTAX_API=unreachable.invalid vx node list
-run_to "$sample_runs" "vx node list --json with an unreachable VIRTAX_API" \
+run_to "$sample_runs" "vx node list --json with a VIRTAX_API that cannot be looked up in DNS" \
     env VIRTAX_API=unreachable.invalid vx node list --json
+run_to "$sample_runs" "vx node list with a VIRTAX_API that refuses the connection" \
+    env VIRTAX_API=127.0.0.1 vx node list
+run_to "$sample_runs" "vx node list --json with a VIRTAX_API that refuses the connection" \
+    env VIRTAX_API=127.0.0.1 vx node list --json
 end_sample
 
 # 3. A machine larger than the worker -------------------------------------------------------------------------
@@ -205,6 +211,8 @@ run_to "$sample_runs" "vx machine exec: mkdir -p /witness && mount -t tmpfs tmpf
     vx machine exec --no-terminal "$machine" -- sh -c 'mkdir -p /witness && mount -t tmpfs tmpfs /witness && grep " /witness " /proc/mounts'
 run_to "$sample_runs" "next vx machine exec: grep ' /witness ' /proc/mounts" \
     vx machine exec --no-terminal "$machine" -- sh -c 'grep " /witness " /proc/mounts'
+run_to "$sample_runs" "next vx machine exec: grep ' /dev/shm ' /proc/mounts" \
+    vx machine exec --no-terminal "$machine" -- sh -c 'grep " /dev/shm " /proc/mounts'
 end_sample
 
 one_sample sync-proof.json "In a machine: sync /proof" \
@@ -241,18 +249,28 @@ for point in $point_ids; do
     fi
 done
 
-# A point fails when its machine stops before its state is kept. Try once to make one.
+# A point fails when its machine stops before its state is kept. Try once to make one, and a machine waiting on it
+# gets its start called off when the point fails.
+called_off=''
 if [ -z "$failed_point" ]; then
     fail_boot=$(vx disk copy "$disk_image" --name "$tag-fail-boot" --json 2>/dev/null | id)
+    called_boot=$(vx disk copy "$disk_image" --name "$tag-called-boot" --json 2>/dev/null | id)
     if [ -n "$fail_boot" ]; then
         ready disk "$fail_boot" || true
-        fail_machine=$(timeout 120 vx machine create "$fail_boot" --name "$tag-fail" --net "eth0=$net" --memory 256M --wait --json -- sleep 999999 2>/dev/null | id)
+        fail_machine=$(timeout 120 vx machine create "$fail_boot" --name "$tag-fail" --net "eth0=$net" --memory 2G --wait --json -- sleep 999999 2>/dev/null | id)
+    fi
+    if [ -n "$called_boot" ]; then
+        ready disk "$called_boot" || true
     fi
 fi
 if [ -z "$failed_point" ] && [ -n "$fail_machine" ]; then
     inside "$fail_machine" sh -c "echo 0 >/proof" >/dev/null 2>&1 || true
     sleep 2
     fail_point=$(timeout 60 vx machine capture "$fail_machine" --name "$tag-fail-point" --json 2>/dev/null | id)
+    if [ -n "$fail_point" ] && [ -n "$called_boot" ]; then
+        called_machine=$(timeout 60 vx machine create "$called_boot" --point "$fail_point" --name "$tag-called" \
+            --net "eth0=$net" --json 2>/dev/null | id)
+    fi
     timeout 60 vx machine stop "$fail_machine" --force --wait >/dev/null 2>&1 || true
     timeout 60 vx machine remove "$fail_machine" --disks all >/dev/null 2>&1 || true
     fail_machine=''
@@ -265,6 +283,16 @@ if [ -z "$failed_point" ] && [ -n "$fail_machine" ]; then
                 break
             fi
             if [ "$(jq -r '.ready // false' <<<"$seen" 2>/dev/null)" = true ]; then break; fi
+            sleep 1
+        done
+    fi
+    if [ -n "$called_machine" ]; then
+        for ((n = 1; n <= 30; n++)); do
+            seen=$(vx machine get "$called_machine" --json 2>/dev/null) || seen='{}'
+            if [ "$(jq -r '.calledOff != null // false' <<<"$seen" 2>/dev/null)" = true ]; then
+                called_off=yes
+                break
+            fi
             sleep 1
         done
     fi
@@ -283,6 +311,10 @@ else
         found: false,
         reason: "No point became failed on this fresh cluster; every point stayed ready."
     }' | redact >"$out/point-failed.json"
+fi
+if [ "$called_off" = yes ]; then
+    one_sample called-off-start.json "vx machine get --json of a machine whose start was called off (field calledOff)" \
+        vx machine get "$called_machine" --json
 fi
 
 say "probe: finished"
