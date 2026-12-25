@@ -1,0 +1,26 @@
+{
+  "question": "In a machine: mount -t tmpfs, and whether /witness is still a tmpfs in the next vx machine exec",
+  "runs": [
+    {
+      "description": "vx machine exec: mkdir -p /witness && mount -t tmpfs tmpfs /witness && grep ' /witness ' /proc/mounts",
+      "command": "vx machine exec --no-terminal mch_4fe27391625e4330cb64 -- sh -c mkdir -p /witness && mount -t tmpfs tmpfs /witness && grep \" /witness \" /proc/mounts",
+      "exit": 0,
+      "stdout": "tmpfs /witness tmpfs rw,relatime 0 0\n",
+      "stderr": ""
+    },
+    {
+      "description": "next vx machine exec: grep ' /witness ' /proc/mounts",
+      "command": "vx machine exec --no-terminal mch_4fe27391625e4330cb64 -- sh -c grep \" /witness \" /proc/mounts",
+      "exit": 1,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "description": "next vx machine exec: grep ' /dev/shm ' /proc/mounts",
+      "command": "vx machine exec --no-terminal mch_4fe27391625e4330cb64 -- sh -c grep \" /dev/shm \" /proc/mounts",
+      "exit": 0,
+      "stdout": "tmpfs /dev/shm tmpfs rw,nosuid,nodev,noexec,relatime,size=236168k 0 0\n",
+      "stderr": ""
+    }
+  ]
+}

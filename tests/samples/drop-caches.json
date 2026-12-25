@@ -1,0 +1,12 @@
+{
+  "question": "In a machine: a write to /proc/sys/vm/drop_caches",
+  "runs": [
+    {
+      "description": "vx machine exec --no-terminal mch_4fe27391625e4330cb64 -- sh -c echo 3 >/proc/sys/vm/drop_caches",
+      "command": "vx machine exec --no-terminal mch_4fe27391625e4330cb64 -- sh -c echo 3 >/proc/sys/vm/drop_caches",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

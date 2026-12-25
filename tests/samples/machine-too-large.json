@@ -1,0 +1,19 @@
+{
+  "question": "What vx prints when a machine is asked for that is larger than the worker",
+  "runs": [
+    {
+      "description": "vx machine create --memory 1T (text)",
+      "command": "vx machine create dsk_d97d83b0c5686b2a6a4d --name probe-6642-big-text --net eth0=net_acf6544c8c8074015619 --memory 1T -- sleep 999999",
+      "exit": 5,
+      "stdout": "",
+      "stderr": "error: no worker has room for the machine\n"
+    },
+    {
+      "description": "vx machine create --memory 1T --json",
+      "command": "vx machine create dsk_d97d83b0c5686b2a6a4d --name probe-6642-big-json --net eth0=net_acf6544c8c8074015619 --memory 1T --json -- sleep 999999",
+      "exit": 5,
+      "stdout": "",
+      "stderr": "{\"failure\":\"exhausted\",\"reason\":\"no worker has room for the machine\"}\n"
+    }
+  ]
+}

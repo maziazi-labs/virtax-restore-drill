@@ -1,0 +1,12 @@
+{
+  "question": "vx network list --json",
+  "runs": [
+    {
+      "description": "vx network list --json",
+      "command": "vx network list --json",
+      "exit": 0,
+      "stdout": "{\n  \"networks\": [\n    {\n      \"id\": \"net_acf6544c8c8074015619\",\n      \"labels\": {},\n      \"made\": \"2026-12-25T16:21:00.287020505Z\",\n      \"name\": \"probe-6642-net\",\n      \"tags\": []\n    },\n    {\n      \"id\": \"net_53a2b9c4bab3ab01e073\",\n      \"labels\": {},\n      \"made\": \"2026-12-25T16:21:00.292821784Z\",\n      \"name\": \"probe-6642-isolated\",\n      \"tags\": []\n    }\n  ]\n}\n",
+      "stderr": ""
+    }
+  ]
+}
