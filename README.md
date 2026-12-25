@@ -19,6 +19,25 @@ must run, so what is lost is the memory and not the disk.
 
 The two arms describe a bug, so **a release that fixes #2058 turns `at-once` red**. The version is pinned for that reason.
 
+## The search (a spike)
+
+`spike/` answers one question before anything bigger is built: does a search that knows of no bug find #2058 by itself?
+
+It makes a machine, does random operations on it (write, capture, plug, unplug, hibernate and wake, pause 5 s), all that
+are possible being equally likely, and judges every point by one rule:
+
+> A point that says it is ready gives back a running machine, with everything written before the point was asked for.
+
+A point that says it failed breaks nothing. What does break the rule is run again and shrunk to the shortest sequence that
+still does. On GitHub: **Actions → hunt → Run workflow**. On a server that `virtax-up.sh` has prepared:
+
+```bash
+node spike/hunt.mjs search --seed 1 --seconds 480
+node spike/hunt.mjs replay capture capture plug
+```
+
+It has not found anything on virtax yet. Its tests run against made-up clusters with known bugs: `node --test spike/`.
+
 ## Run it
 
 On GitHub: **Actions → virtax → Run workflow**. The verdict is in the run's summary, and the raw results are its artifacts.

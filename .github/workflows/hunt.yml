@@ -1,0 +1,66 @@
+# Random sequences of operations on real virtax, one cluster for each seed. By hand only: a run takes about 20 minutes.
+# Green means that the search was carried out. What it found is in the run's summary.
+name: hunt
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: virtax release
+        default: 0.1.20
+      seconds:
+        description: How long each seed searches, before shrinking
+        default: "480"
+      length:
+        description: Operations in a sequence
+        default: "8"
+
+permissions:
+  contents: read
+
+# Spelled out, bash also gets pipefail: without it `tee` would hide a search that crashed.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  hunt:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4]
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+      SECONDS_TO_SEARCH: ${{ inputs.seconds }}
+      LENGTH: ${{ inputs.length }}
+      SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install virtax
+        timeout-minutes: 8
+        run: scripts/virtax-up.sh
+
+      - name: Search
+        timeout-minutes: 24
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          mkdir -p results
+          node spike/hunt.mjs search --seed "$SEED" --seconds "$SECONDS_TO_SEARCH" --length "$LENGTH" | tee "results/hunt-$SEED.log"
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      # results/ only: .virtax/ holds the cluster's keys.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hunt-${{ matrix.seed }}
+          path: results/
+          if-no-files-found: ignore
