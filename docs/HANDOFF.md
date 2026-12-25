@@ -68,8 +68,8 @@ are included, so they are not independent.
 - **Pattern B, a save while the disk is attached, later `unplug hibernate`:** the save is a `capture` or a `hibernate`, and the
   shortest case that was run is `plug capture unplug hibernate`. All 15 trials in which this was carried out lost the source
   machine, and no other trial lost it. In a 16th trial with such a sequence a `hibernate` hung and `unplug` was refused. The 3 trials
-  with `unplug hibernate` and no save before it were healthy. The error is the one of
-  [#2051](https://github.com/boxd-sh/virtax/issues/2051). The pattern was put into words after seeing the data, so it needs a new test.
+  with `unplug hibernate` and no save before it did not lose the source machine; one of them hung later, on pattern C. The error is
+  the one of [#2051](https://github.com/boxd-sh/virtax/issues/2051). The pattern was put into words after seeing the data, so it needs a new test.
 - **Pattern C, `capture plug hibernate`:** 3 of 3 trials hung. The prototype had no rule for this.
 - **[#2008](https://github.com/boxd-sh/virtax/issues/2008):** a capture right after a machine starts can be refused.
 - **Seed 3 hung for 24 minutes.** The prototype stops `vx` with `SIGTERM` and waits for its exit. The likely cause is a `vx`
