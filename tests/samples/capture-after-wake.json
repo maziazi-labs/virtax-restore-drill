@@ -1,0 +1,110 @@
+{
+  "question": "A capture right after a wake, 5 times: is it refused, as in issue 2008 of virtax?",
+  "runs": [
+    {
+      "description": "try 1: vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is hibernated.\n",
+      "stderr": "│ Hibernating machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 1: vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is running.\n",
+      "stderr": "│ Waking machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 1: vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-1 --json",
+      "command": "vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-1 --json",
+      "exit": 0,
+      "stdout": "{\n  \"disks\": [\n    {\n      \"disk\": \"dsk_1eca97c42dfc67838a38\",\n      \"name\": \"boot\"\n    }\n  ],\n  \"id\": \"pnt_ee3c98fd66abc3df920a\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:38.576951549Z\",\n  \"name\": \"probe-6642-wake-1\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"of\": \"mch_4fe27391625e4330cb64\",\n  \"ready\": false,\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_0c2f18af8c0d5b0136e1\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 536870912,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 536870912\n    }\n  },\n  \"tags\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "description": "try 2: vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is hibernated.\n",
+      "stderr": "│ Hibernating machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 2: vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is running.\n",
+      "stderr": "│ Waking machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 2: vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-2 --json",
+      "command": "vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-2 --json",
+      "exit": 0,
+      "stdout": "{\n  \"disks\": [\n    {\n      \"disk\": \"dsk_93fae0882419363f5e12\",\n      \"name\": \"boot\"\n    }\n  ],\n  \"id\": \"pnt_d2af50fe8a16c2fe3fb3\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:39.005760403Z\",\n  \"name\": \"probe-6642-wake-2\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"of\": \"mch_4fe27391625e4330cb64\",\n  \"ready\": false,\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_0c2f18af8c0d5b0136e1\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 536870912,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 536870912\n    }\n  },\n  \"tags\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "description": "try 3: vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is hibernated.\n",
+      "stderr": "│ Hibernating machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 3: vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is running.\n",
+      "stderr": "│ Waking machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 3: vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-3 --json",
+      "command": "vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-3 --json",
+      "exit": 0,
+      "stdout": "{\n  \"disks\": [\n    {\n      \"disk\": \"dsk_72ff6030f61076fd3cc0\",\n      \"name\": \"boot\"\n    }\n  ],\n  \"id\": \"pnt_11157d5837e496e96828\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:39.418004779Z\",\n  \"name\": \"probe-6642-wake-3\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"of\": \"mch_4fe27391625e4330cb64\",\n  \"ready\": false,\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_0c2f18af8c0d5b0136e1\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 536870912,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 536870912\n    }\n  },\n  \"tags\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "description": "try 4: vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is hibernated.\n",
+      "stderr": "│ Hibernating machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 4: vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is running.\n",
+      "stderr": "│ Waking machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 4: vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-4 --json",
+      "command": "vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-4 --json",
+      "exit": 0,
+      "stdout": "{\n  \"disks\": [\n    {\n      \"disk\": \"dsk_f6697605e8fc14b82abe\",\n      \"name\": \"boot\"\n    }\n  ],\n  \"id\": \"pnt_1d7e44067d444a92ec05\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:39.837623294Z\",\n  \"name\": \"probe-6642-wake-4\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"of\": \"mch_4fe27391625e4330cb64\",\n  \"ready\": false,\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_0c2f18af8c0d5b0136e1\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 536870912,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 536870912\n    }\n  },\n  \"tags\": []\n}\n",
+      "stderr": ""
+    },
+    {
+      "description": "try 5: vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine hibernate mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is hibernated.\n",
+      "stderr": "│ Hibernating machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 5: vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "command": "vx machine wake mch_4fe27391625e4330cb64 --wait",
+      "exit": 0,
+      "stdout": "The machine mch_4fe27391625e4330cb64 is running.\n",
+      "stderr": "│ Waking machine mch_4fe27391625e4330cb64\n"
+    },
+    {
+      "description": "try 5: vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-5 --json",
+      "command": "vx machine capture mch_4fe27391625e4330cb64 --name probe-6642-wake-5 --json",
+      "exit": 0,
+      "stdout": "{\n  \"disks\": [\n    {\n      \"disk\": \"dsk_d8328b54cdb21e3f3a02\",\n      \"name\": \"boot\"\n    }\n  ],\n  \"id\": \"pnt_2a59d2929a4149dde11a\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:40.274933310Z\",\n  \"name\": \"probe-6642-wake-5\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"of\": \"mch_4fe27391625e4330cb64\",\n  \"ready\": false,\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_0c2f18af8c0d5b0136e1\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 536870912,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 536870912\n    }\n  },\n  \"tags\": []\n}\n",
+      "stderr": ""
+    }
+  ]
+}

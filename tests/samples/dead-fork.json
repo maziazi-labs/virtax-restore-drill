@@ -1,0 +1,12 @@
+{
+  "question": "vx machine get --json of a fork that does not start, made with the sequence of scripts/dead-point.sh",
+  "runs": [
+    {
+      "description": "vx machine get mch_a4e3bb6a0c279acd0548 --json",
+      "command": "vx machine get mch_a4e3bb6a0c279acd0548 --json",
+      "exit": 0,
+      "stdout": "{\n  \"from\": \"pnt_88f219f7771fccb080ad\",\n  \"id\": \"mch_a4e3bb6a0c279acd0548\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {\n    \"drill\": \"fork\"\n  },\n  \"made\": \"2026-12-25T16:21:29.710262852Z\",\n  \"name\": \"probe-6642-fork\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"on\": \"worker-0\",\n  \"phase\": \"stopped\",\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_bdd5da65ab7d7f0b92f8\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": false,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_53a2b9c4bab3ab01e073\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 536870912,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 536870912\n    }\n  },\n  \"tags\": [],\n  \"waiting\": \"the vmm refused to start the machine: the machine cannot be built on this worker: the state has 6 devices where the machine has 5\",\n  \"wanted\": \"running\"\n}\n",
+      "stderr": ""
+    }
+  ]
+}
