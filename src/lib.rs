@@ -2,3 +2,4 @@
 //! `docs/HANDOFF.md` says how it must behave.
 
 pub mod cluster;
+pub mod judge;
