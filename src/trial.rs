@@ -4,16 +4,24 @@
 use std::time::Instant;
 
 use serde::Serialize;
+use serde::ser::SerializeSeq;
 
 use crate::cluster::{Cluster, Look, Source, Trouble};
 use crate::judge::{Finding, Kind, judge, wrong_with};
 use crate::ops::Op;
 
-/// `Op` lives in `ops.rs`, outside this issue's write scope; give it the kebab-case name that reports use.
-impl Serialize for Op {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+/// Serializes one operation as its kebab-case name. `ops.rs` is outside this issue's write scope, so no `Serialize`
+/// impl for `Op` lives here that a later derive in `ops.rs` could conflict with.
+fn serialize_op<S: serde::Serializer>(op: &Op, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(op.as_str())
+}
+
+fn serialize_ops<S: serde::Serializer>(sequence: &[Op], serializer: S) -> Result<S::Ok, S::Error> {
+    let mut seq = serializer.serialize_seq(Some(sequence.len()))?;
+    for op in sequence {
+        seq.serialize_element(op.as_str())?;
     }
+    seq.end()
 }
 
 /// What a trial proved.
@@ -30,6 +38,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refusal {
     pub step: usize,
+    #[serde(serialize_with = "serialize_op")]
     pub op: Op,
     pub said: String,
 }
@@ -38,12 +47,13 @@ pub struct Refusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PointSeen {
     pub step: usize,
-    pub state: &'static str,
+    pub state: String,
 }
 
 /// The record of one trial in the report.
 #[derive(Debug, Serialize)]
 pub struct Trial {
+    #[serde(serialize_with = "serialize_ops")]
     pub sequence: Vec<Op>,
     pub outcome: Outcome,
     pub findings: Vec<Finding>,
@@ -77,9 +87,8 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
 
     let mut source = match cluster.start().await {
         Ok(source) => source,
-        Err(Trouble::Broken(error)) => return Err(error),
         Err(trouble) => {
-            result.unclear.push(trouble_reason(trouble));
+            result.unclear.push(trouble_reason(trouble)?);
             result.seconds = began.elapsed().as_secs_f64();
             return Ok(result);
         }
@@ -169,18 +178,18 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
                 step: sequence.len(),
                 reason,
             }),
-            Err(trouble) => result.unclear.push(trouble_reason(trouble)),
+            Err(trouble) => result.unclear.push(trouble_reason(trouble)?),
         }
     }
 
     for (step, point, done, tried) in captures {
         let look = cluster.look(&point).await?;
         let state = match &look {
-            Look::Runs(_) => "runs",
-            Look::Dead(_) => "dead",
-            Look::Stuck(_) => "stuck",
-            Look::Failed(_) => "failed",
-            Look::Unclear(_) => "unclear",
+            Look::Runs(_) => "runs".to_string(),
+            Look::Dead(_) => "dead".to_string(),
+            Look::Stuck(_) => "stuck".to_string(),
+            Look::Failed(_) => "failed".to_string(),
+            Look::Unclear(_) => "unclear".to_string(),
         };
         result.points.push(PointSeen { step, state });
         if let Look::Unclear(reason) = &look {
@@ -206,13 +215,13 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
     Ok(result)
 }
 
-/// The reason inside a `Trouble`, without its kind prefix.
-fn trouble_reason(trouble: Trouble) -> String {
+/// The reason inside a `Trouble`, without its kind prefix. `Broken` is passed on, never made into a result.
+fn trouble_reason(trouble: Trouble) -> anyhow::Result<String> {
     match trouble {
         Trouble::Refused(reason)
         | Trouble::Stuck(reason)
         | Trouble::Lost(reason)
-        | Trouble::Unclear(reason) => reason,
-        Trouble::Broken(error) => error.to_string(),
+        | Trouble::Unclear(reason) => Ok(reason),
+        Trouble::Broken(error) => Err(error),
     }
 }

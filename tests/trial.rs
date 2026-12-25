@@ -55,7 +55,7 @@ fn a_point_that_says_failed_gives_refused() {
         result.points,
         [PointSeen {
             step: 0,
-            state: "failed"
+            state: "failed".into()
         }]
     );
     assert!(result.unclear.is_empty());
@@ -75,7 +75,7 @@ fn unclear_never_becomes_passed_and_wins_over_refused() {
         result.points,
         [PointSeen {
             step: 1,
-            state: "unclear"
+            state: "unclear".into()
         }]
     );
 }
@@ -112,6 +112,37 @@ fn broken_is_passed_on_and_is_not_a_result() {
     let cluster = MadeUp::new().start(Step::Broken("cluster broke".into()));
     let error = run(&cluster, &[Op::Write]).expect_err("broken tool");
     assert_eq!(error.to_string(), "cluster broke");
+
+    let cluster = MadeUp::new().read_step(Step::Broken("read broke".into()));
+    let error = run(&cluster, &[Op::Capture]).expect_err("broken tool");
+    assert_eq!(error.to_string(), "read broke");
+}
+
+#[test]
+fn stuck_lost_and_unclear_from_read_are_judged_at_the_sequence_length() {
+    let sequence = [Op::Capture];
+    for (fault, kind) in [
+        (Step::Stuck("no answer".into()), Some(Kind::Stuck)),
+        (Step::Lost("machine gone".into()), Some(Kind::SourceLost)),
+        (Step::Unclear("no room".into()), None),
+    ] {
+        let cluster = MadeUp::new().read_step(fault);
+        let result = run(&cluster, &sequence).expect("trial succeeded");
+        match kind {
+            Some(kind) => {
+                assert_eq!(result.outcome, Outcome::Failed);
+                assert_eq!(result.findings.len(), 1, "{kind:?}");
+                assert_eq!(result.findings[0].kind, kind);
+                assert_eq!(result.findings[0].step, sequence.len());
+                assert!(result.unclear.is_empty());
+            }
+            None => {
+                assert_eq!(result.outcome, Outcome::Unclear);
+                assert!(result.findings.is_empty());
+                assert_eq!(result.unclear.len(), 1);
+            }
+        }
+    }
 }
 
 #[test]
@@ -166,11 +197,11 @@ fn points_are_judged_with_the_writes_before_their_capture() {
         [
             PointSeen {
                 step: 1,
-                state: "runs"
+                state: "runs".into()
             },
             PointSeen {
                 step: 3,
-                state: "runs"
+                state: "runs".into()
             },
         ]
     );
@@ -203,11 +234,11 @@ fn dead_and_stuck_looks_become_findings() {
         [
             PointSeen {
                 step: 0,
-                state: "dead"
+                state: "dead".into()
             },
             PointSeen {
                 step: 1,
-                state: "stuck"
+                state: "stuck".into()
             },
         ]
     );

@@ -61,6 +61,7 @@ struct State {
     leftover: usize,
     start: Step,
     steps: Vec<Step>,
+    read: Step,
     points: Vec<Option<Look>>,
     source_witness: Option<Witness>,
     sometimes: Option<Sometimes>,
@@ -88,11 +89,8 @@ fn healthy() -> Witness {
     }
 }
 
-fn next_step(state: &Rc<RefCell<State>>) -> Result<bool, Trouble> {
+fn step_from(state: &Rc<RefCell<State>>, configured: Step) -> Result<bool, Trouble> {
     let mut s = state.borrow_mut();
-    let at = s.step_calls;
-    s.step_calls += 1;
-    let configured = s.steps.get(at).cloned().unwrap_or(Step::Done);
     let fault = s
         .sometimes
         .as_ref()
@@ -102,6 +100,15 @@ fn next_step(state: &Rc<RefCell<State>>) -> Result<bool, Trouble> {
         _ => configured,
     };
     behavior.into_trouble()
+}
+
+fn next_step(state: &Rc<RefCell<State>>) -> Result<bool, Trouble> {
+    let mut s = state.borrow_mut();
+    let at = s.step_calls;
+    s.step_calls += 1;
+    let configured = s.steps.get(at).cloned().unwrap_or(Step::Done);
+    drop(s);
+    step_from(state, configured)
 }
 
 impl MadeUp {
@@ -116,6 +123,7 @@ impl MadeUp {
             leftover: 0,
             start: Step::Done,
             steps: Vec::new(),
+            read: Step::Done,
             points: Vec::new(),
             source_witness: None,
             sometimes: None,
@@ -150,6 +158,12 @@ impl MadeUp {
             }
             s.steps[at] = step;
         }
+        self
+    }
+
+    /// What reading the last witness of the source machine does.
+    pub fn read_step(self, step: Step) -> Self {
+        self.0.borrow_mut().read = step;
         self
     }
 
@@ -268,6 +282,8 @@ impl Source for Machine {
     }
 
     async fn read(&mut self) -> Result<Witness, Trouble> {
+        let configured = self.0.borrow().read.clone();
+        step_from(&self.0, configured)?;
         let s = self.0.borrow();
         Ok(s.source_witness.clone().unwrap_or_else(|| Witness {
             memory: s.memory.clone(),
