@@ -26,6 +26,8 @@ Rules for AI coding agents in this repository. [HANDOFF.md](HANDOFF.md) says wha
 
 - `cargo test` runs without a cluster, on macOS too. Write the negative case first. Tests that need real virtax are in
   `tests/live.rs` and are marked `#[ignore]`.
+- `cargo test --test NAME` does not build `examples/`. A test that uses `examples/fake-vx.rs` needs
+  `cargo build --locked --example fake-vx` first. A plain `cargo test` builds it.
 - Never weaken, skip or delete a test to make CI green.
 - `scripts/virtax-up.sh`, `smoke.sh`, `dead-point.sh`, `judge.sh`, `lib.sh`, `test/run.sh` and `test/vx` work without the
   drill, so they are its independent check. Do not change them unless the issue names them.

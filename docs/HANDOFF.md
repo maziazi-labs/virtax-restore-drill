@@ -65,7 +65,10 @@ are included, so they are not independent.
   [#2058](https://github.com/boxd-sh/virtax/issues/2058).
   [Its cause](https://github.com/boxd-sh/virtax/issues/2058#issuecomment-8054291476): a worker applies a device change before it
   takes a capture that is waiting. One capture is enough, and a second one makes it likelier. A pause before `plug` avoids it.
-- **Pattern B, `plug capture unplug hibernate`:** 15 of 15 trials lost the source machine. The error is the one of
+- **Pattern B, a save while the disk is attached, later `unplug hibernate`:** the save is a `capture` or a `hibernate`, and the
+  shortest case that was run is `plug capture unplug hibernate`. All 15 trials in which this was carried out lost the source
+  machine, and no other trial lost it. In a 16th trial with such a sequence a `hibernate` hung and `unplug` was refused. The 3 trials
+  with `unplug hibernate` and no save before it were healthy. The error is the one of
   [#2051](https://github.com/boxd-sh/virtax/issues/2051). The pattern was put into words after seeing the data, so it needs a new test.
 - **Pattern C, `capture plug hibernate`:** 3 of 3 trials hung. The prototype had no rule for this.
 - **[#2008](https://github.com/boxd-sh/virtax/issues/2008):** a capture right after a machine starts can be refused.
@@ -88,9 +91,9 @@ main.rs ─┬─ hunt.rs ─┬─ ops.rs       every valid sequence, or random
          └─ check.rs ── virtax.rs    with the same function that starts a fork
 ```
 
-- Rust, as in virtax itself, with the crates that virtax uses: `clap`, `anyhow`, `thiserror`, and later `tokio`, `serde` and
-  `serde_json`. One package with a library and the binary `drill`. The shell scripts prepare servers. The prototype in `spike/` is
-  TypeScript and goes away in v0.3.0.
+- Rust, as in virtax itself, with the crates that virtax uses: `clap`, `anyhow`, `thiserror`, and later `tokio`, `futures-util`,
+  `serde` and `serde_json`. One package with a library and the binary `drill`. The shell scripts prepare servers. The prototype in
+  `spike/` is TypeScript and goes away in v0.3.0.
 - `tokio` runs on one thread (`current_thread`), so no future needs `Send`. Forks start together with `futures_util::future::join_all`.
 - Only `virtax.rs` and `vx.rs` know virtax. They call the `vx` command with `--json`, not the SDK: `vx` is what has shown #2058,
   and another path could change the timing.
@@ -332,8 +335,9 @@ drill check  POINT [--check "COMMAND"]
 drill summary DIRECTORY
 ```
 
-`drill` is `cargo run --release --`, or `target/release/drill` after `cargo build --release`. Reports go to `results/`: `sweep-K.json`, `seed-N.json`, and `replay.json` as a list of `Trial`. `summary` adds up
-the ten reports of a sweep and exits with 0 only when K1 and the sweep half of K2 are met.
+`drill` is `cargo run --release --`, or `target/release/drill` after `cargo build --release`. Reports go to `results/`:
+`sweep-K.json`, `seed-N.json`, and `replay.json` as a list of `Trial`. `summary` adds up the ten reports of a sweep and exits with 0
+only when K1 and the sweep half of K2 are met.
 
 | Exit | `hunt` | `replay` | `check` |
 | --- | --- | --- | --- |
