@@ -1,0 +1,4 @@
+# Newer than the list that actionlint 1.7.12 knows.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

@@ -1,4 +1,63 @@
+# CI fails when a tracked file matches this list (see the `hygiene` job).
+
 # The cluster's root secrets live here.
 .virtax/
 .virtax-state/
 results/
+
+# Markdown: allowlist. Specs, plans and review notes stay local. To publish a new document, add a line for it in the
+# same pull request. The root keeps only the README; everything else goes to docs/.
+*.md
+*.mdx
+!/README.md
+!/docs/AGENTS.md
+!/docs/CHANGELOG.md
+!/docs/CLAUDE.md
+!/docs/CONTRIBUTING.md
+!/docs/HANDOFF.md
+!/docs/SECURITY.md
+!/docs/public/**/*.md
+!/.github/**/*.md
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+credentials.*
+.npmrc
+.netrc
+
+# Node
+node_modules/
+*.tsbuildinfo
+coverage/
+npm-debug.log*
+
+# Local AI tooling (docs/AGENTS.md and docs/CLAUDE.md are tracked)
+.claude/
+.cursor/
+.codex/
+.gemini/
+.antigravity/
+.zcode/
+.orca/
+.superpowers/
+
+# Editors, operating systems, logs and recordings
+.idea/
+.vscode/
+.zed/
+*.swp
+.DS_Store
+*.log
+tmp/
+*.tmp
+*.bak
+*.mp4
+*.mov
+*.webm

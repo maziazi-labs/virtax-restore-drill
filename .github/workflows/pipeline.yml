@@ -1,0 +1,82 @@
+name: Pipeline
+
+# `ci gate` is the one required check. The runs on real virtax are in virtax.yml and hunt.yml: they depend on a race
+# and on nested KVM, so they are evidence for a reviewer and not a gate for every pull request.
+on:
+  # No path filter: a required check that does not report blocks the pull request forever.
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    uses: maziazi-labs/ci-templates/.github/workflows/secret-scan.yml@v1.6.0
+
+  # `git add -f` gets past .gitignore. This does not let it past review.
+  hygiene:
+    name: hygiene
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: No tracked file matches .gitignore
+        run: |
+          ignored=$(git ls-files --cached --ignored --exclude-standard)
+          if [ -n "$ignored" ]; then
+            echo "::error::These tracked files match .gitignore:"
+            echo "$ignored"
+            exit 1
+          fi
+
+  scripts:
+    name: scripts
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: shellcheck -x -P SCRIPTDIR scripts/*.sh test/*.sh
+      - run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color
+      - run: test/run.sh
+      - run: node --test spike/search.test.mjs
+
+  node:
+    concurrency:
+      group: node-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    uses: maziazi-labs/ci-templates/.github/workflows/ci-universal.yml@v1.6.0
+    with:
+      container-image: mirror.gcr.io/library/node:24-bookworm-slim
+      test-command: |
+        npm ci
+        npm run check
+        npm test
+
+  ci-gate:
+    name: ci gate
+    if: always()
+    needs: [secrets, hygiene, scripts, node]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: maziazi-labs/ci-templates/.github/actions/ci-gate@v1.6.0
+        with:
+          needs-json: ${{ toJSON(needs) }}
+          allow-skipped: "false"
+
+  versioning:
+    needs: [ci-gate]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    uses: maziazi-labs/ci-templates/.github/workflows/cd-versioning.yml@v1.6.0

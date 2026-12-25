@@ -1,0 +1,36 @@
+name: Task
+description: One unit of work, small enough for one AI session and one pull request
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Requirements
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Write scope
+      description: The files this task may change.
+    validations:
+      required: true
+  - type: textarea
+    id: depends
+    attributes:
+      label: Depends on
+      description: The issues that must be closed first, or "Nothing".
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Commands or test names, each with its expected result.
+    validations:
+      required: true
