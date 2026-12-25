@@ -1,11 +1,15 @@
 # virtax restore drill
 
 A `ready` virtax point says that its memory and disks are in the pool. It does not say that a machine can start from it.
-This repository starts by showing the difference on a released virtax. The drill itself is not built yet.
+This repository starts by showing the difference on a released virtax, and is growing into `drill`: a command that runs
+every valid sequence of up to four operations on real virtax and reports the ones after which a point does not restore.
+
+**Status:** the checks and the search below run today. `drill` itself is a scaffold: `drill --help` lists what is planned,
+and [the milestones](https://github.com/maziazi-labs/virtax-restore-drill/milestones) say when.
 
 ## What runs today
 
-Every push installs virtax 0.1.20 on fresh GitHub-hosted runners and runs three checks:
+Every pull request installs virtax 0.1.20 on fresh GitHub-hosted runners and runs three checks:
 
 | Check | What it shows |
 |---|---|
@@ -32,11 +36,15 @@ A point that says it failed breaks nothing. What does break the rule is run agai
 still does. On GitHub: **Actions → hunt → Run workflow**. On a server that `virtax-up.sh` has prepared:
 
 ```bash
-node spike/hunt.mjs search --seed 1 --seconds 480
-node spike/hunt.mjs replay capture capture plug
+node spike/hunt.ts search --seed 1 --seconds 480
+node spike/hunt.ts replay capture capture plug
 ```
 
-It has not found anything on virtax yet. Its tests run against made-up clusters with known bugs: `node --test spike/search.test.mjs`.
+It does. In [one run of four seeds](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152) it finished
+137 trials, and 8 of them had a `ready` point that did not start. One seed shrank its failure to `capture capture plug`, which is
+#2058. The run is red because seed 3 hung until its time limit, which is a flaw of the spike.
+
+Its tests run against made-up clusters with known bugs: `npm --prefix spike test`.
 
 ## Run it
 
@@ -54,12 +62,23 @@ scripts/dead-point.sh control
 `virtax-up.sh` changes the server: it adds an SSH key, a sysctl setting and two iptables rules, and virtax has no uninstall.
 `.virtax/` holds the cluster's root keys and is ignored by git.
 
-The scripts' own logic is tested without a cluster, on macOS too:
+## Develop
+
+`drill` is written in Rust, like virtax itself. On macOS too, and without a cluster:
 
 ```bash
+cargo run -- --help
+cargo test
 test/run.sh
 ```
+
+[docs/HANDOFF.md](docs/HANDOFF.md) is the guide to what is being built, and [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) has the
+workflow. One issue is one pull request, and one milestone is one release.
 
 ## Built during the hackathon
 
 Everything here, from 25 December 2026. The capture sequence in `dead-point.sh` comes from the report in #2058.
+
+## License
+
+[Apache License 2.0](LICENSE)

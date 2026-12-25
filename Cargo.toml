@@ -1,0 +1,29 @@
+[package]
+name = "virtax-restore-drill"
+version = "0.0.0"
+description = "Finds the operations after which a ready virtax point does not restore"
+repository = "https://github.com/maziazi-labs/virtax-restore-drill"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lib]
+name = "drill"
+
+[[bin]]
+name = "drill"
+path = "src/main.rs"
+
+# The same crates that virtax itself builds on. A new one needs a reason in its issue.
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+unwrap_used = "deny"

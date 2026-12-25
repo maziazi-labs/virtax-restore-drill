@@ -51,7 +51,7 @@ jobs:
           source .virtax/env
           echo "::add-mask::$VIRTAX_API_KEY"
           mkdir -p results
-          node spike/hunt.mjs search --seed "$SEED" --seconds "$SECONDS_TO_SEARCH" --length "$LENGTH" | tee "results/hunt-$SEED.log"
+          node spike/hunt.ts search --seed "$SEED" --seconds "$SECONDS_TO_SEARCH" --length "$LENGTH" | tee "results/hunt-$SEED.log"
 
       - name: Logs of virtax
         if: failure()

@@ -1,0 +1,27 @@
+name: Bug
+description: The drill does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For a bug in virtax itself, use [its own tracker](https://github.com/boxd-sh/virtax/issues).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The command, the sequence of operations and the output. Remove keys and addresses first.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Output of `drill --version`, and the virtax release
+    validations:
+      required: true
