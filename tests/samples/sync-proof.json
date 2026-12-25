@@ -1,0 +1,12 @@
+{
+  "question": "In a machine: sync /proof",
+  "runs": [
+    {
+      "description": "vx machine exec --no-terminal mch_4fe27391625e4330cb64 -- sh -c sync /proof",
+      "command": "vx machine exec --no-terminal mch_4fe27391625e4330cb64 -- sh -c sync /proof",
+      "exit": 0,
+      "stdout": "",
+      "stderr": "sync: ignoring all arguments\n"
+    }
+  ]
+}

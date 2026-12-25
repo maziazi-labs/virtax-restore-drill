@@ -1,0 +1,12 @@
+{
+  "question": "vx point get --json of a point that is ready",
+  "runs": [
+    {
+      "description": "vx point get pnt_e194fe34f030fce4ebbf --json",
+      "command": "vx point get pnt_e194fe34f030fce4ebbf --json",
+      "exit": 0,
+      "stdout": "{\n  \"disks\": [\n    {\n      \"disk\": \"dsk_63c1e070dc4df8336f0c\",\n      \"name\": \"boot\"\n    }\n  ],\n  \"id\": \"pnt_e194fe34f030fce4ebbf\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:37.912015896Z\",\n  \"name\": \"probe-6642-ready-again\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"of\": \"mch_4fe27391625e4330cb64\",\n  \"ready\": true,\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_0c2f18af8c0d5b0136e1\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 536870912,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 536870912\n    }\n  },\n  \"tags\": []\n}\n",
+      "stderr": ""
+    }
+  ]
+}

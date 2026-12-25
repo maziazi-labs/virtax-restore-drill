@@ -1,0 +1,33 @@
+{
+  "question": "What vx prints when VIRTAX_API cannot be reached",
+  "runs": [
+    {
+      "description": "vx node list with a VIRTAX_API that cannot be looked up in DNS",
+      "command": "env VIRTAX_API=unreachable.invalid vx node list",
+      "exit": 7,
+      "stdout": "",
+      "stderr": "error: unreachable.invalid cannot be looked up in DNS\n  api: unreachable.invalid\n"
+    },
+    {
+      "description": "vx node list --json with a VIRTAX_API that cannot be looked up in DNS",
+      "command": "env VIRTAX_API=unreachable.invalid vx node list --json",
+      "exit": 7,
+      "stdout": "",
+      "stderr": "{\"api\":\"unreachable.invalid\",\"failure\":\"unavailable\",\"reason\":\"unreachable.invalid cannot be looked up in DNS\"}\n"
+    },
+    {
+      "description": "vx node list with a VIRTAX_API that refuses the connection",
+      "command": "env VIRTAX_API=ADDRESS vx node list",
+      "exit": 7,
+      "stdout": "",
+      "stderr": "│ Waiting for the API…\nerror: no control node of the API answers: ADDRESS is the address of one control node, through which no other can be reached; the API's name in DNS answers with every control node\n"
+    },
+    {
+      "description": "vx node list --json with a VIRTAX_API that refuses the connection",
+      "command": "env VIRTAX_API=ADDRESS vx node list --json",
+      "exit": 7,
+      "stdout": "",
+      "stderr": "│ Waiting for the API…\n{\"failure\":\"unavailable\",\"reason\":\"no control node of the API answers: ADDRESS is the address of one control node, through which no other can be reached; the API's name in DNS answers with every control node\"}\n"
+    }
+  ]
+}

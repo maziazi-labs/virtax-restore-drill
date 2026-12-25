@@ -1,0 +1,12 @@
+{
+  "question": "vx machine get --json of a machine whose start was called off (field calledOff)",
+  "runs": [
+    {
+      "description": "vx machine get mch_f95164f554b16009a287 --json",
+      "command": "vx machine get mch_f95164f554b16009a287 --json",
+      "exit": 0,
+      "stdout": "{\n  \"calledOff\": {\n    \"doing\": \"start\",\n    \"why\": \"its point pnt_63e1da162cb301d57c55 failed: its machine stopped before the point's state was kept\"\n  },\n  \"id\": \"mch_f95164f554b16009a287\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:43.695918865Z\",\n  \"name\": \"probe-6642-called\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"phase\": \"stopped\",\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_2eaf637562d2368a4ffd\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 2147483648,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 2147483648\n    }\n  },\n  \"tags\": [],\n  \"wanted\": \"stopped\"\n}\n",
+      "stderr": ""
+    }
+  ]
+}

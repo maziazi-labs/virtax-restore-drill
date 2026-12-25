@@ -1,0 +1,12 @@
+{
+  "question": "vx point get --json of a point that is failed",
+  "runs": [
+    {
+      "description": "vx point get pnt_63e1da162cb301d57c55 --json",
+      "command": "vx point get pnt_63e1da162cb301d57c55 --json",
+      "exit": 0,
+      "stdout": "{\n  \"disks\": [\n    {\n      \"disk\": \"dsk_db8399003e28feabd942\",\n      \"name\": \"boot\"\n    }\n  ],\n  \"failed\": \"its machine stopped before the point's state was kept\",\n  \"id\": \"pnt_63e1da162cb301d57c55\",\n  \"inside\": {\n    \"args\": [\n      \"sleep\",\n      \"999999\"\n    ],\n    \"command\": [],\n    \"env\": {\n      \"PATH\": \"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n    },\n    \"envFrom\": [],\n    \"files\": [],\n    \"services\": []\n  },\n  \"labels\": {},\n  \"made\": \"2026-12-25T16:21:43.683403357Z\",\n  \"name\": \"probe-6642-fail-point\",\n  \"needs\": {\n    \"architecture\": \"x86-64\"\n  },\n  \"of\": \"mch_fa2238104bb4dec8427f\",\n  \"ready\": false,\n  \"shape\": {\n    \"cpus\": 1,\n    \"devices\": [\n      {\n        \"disk\": \"dsk_ca5ddef69d801df613ac\",\n        \"kind\": \"block\",\n        \"name\": \"boot\"\n      },\n      {\n        \"address\": \"ADDRESS\",\n        \"egress\": true,\n        \"kind\": \"net\",\n        \"name\": \"eth0\",\n        \"names\": [],\n        \"network\": \"net_acf6544c8c8074015619\"\n      }\n    ],\n    \"kind\": \"oci\",\n    \"memory\": 2147483648,\n    \"most\": {\n      \"cpus\": 1,\n      \"memory\": 2147483648\n    }\n  },\n  \"tags\": []\n}\n",
+      "stderr": ""
+    }
+  ]
+}
