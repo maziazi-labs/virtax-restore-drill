@@ -11,6 +11,6 @@ Closes #
 ## Checklist
 
 - [ ] Only files in the issue's write scope changed
-- [ ] `src/cluster.ts` is unchanged, or this pull request is only the contract change
+- [ ] `src/cluster.rs` is unchanged, or this pull request is only the contract change
 - [ ] A test fails without this change
 - [ ] No key, address or host name of a cluster is in a file, a log or an artifact

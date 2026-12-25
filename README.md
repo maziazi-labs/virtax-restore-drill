@@ -4,8 +4,8 @@ A `ready` virtax point says that its memory and disks are in the pool. It does n
 This repository starts by showing the difference on a released virtax, and is growing into `drill`: a command that runs
 every valid sequence of up to four operations on real virtax and reports the ones after which a point does not restore.
 
-**Status:** the checks and the search below run today. `drill` itself is a scaffold: `node src/cli.ts help` lists what is
-planned, and [the milestones](https://github.com/maziazi-labs/virtax-restore-drill/milestones) say when.
+**Status:** the checks and the search below run today. `drill` itself is a scaffold: `drill --help` lists what is planned,
+and [the milestones](https://github.com/maziazi-labs/virtax-restore-drill/milestones) say when.
 
 ## What runs today
 
@@ -36,15 +36,15 @@ A point that says it failed breaks nothing. What does break the rule is run agai
 still does. On GitHub: **Actions → hunt → Run workflow**. On a server that `virtax-up.sh` has prepared:
 
 ```bash
-node spike/hunt.mjs search --seed 1 --seconds 480
-node spike/hunt.mjs replay capture capture plug
+node spike/hunt.ts search --seed 1 --seconds 480
+node spike/hunt.ts replay capture capture plug
 ```
 
 It does. In [one run of four seeds](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152) it finished
 137 trials, and 8 of them had a `ready` point that did not start. One seed shrank its failure to `capture capture plug`, which is
 #2058. The run is red because seed 3 hung until its time limit, which is a flaw of the spike.
 
-Its tests run against made-up clusters with known bugs: `node --test spike/search.test.mjs`.
+Its tests run against made-up clusters with known bugs: `npm --prefix spike test`.
 
 ## Run it
 
@@ -64,12 +64,11 @@ scripts/dead-point.sh control
 
 ## Develop
 
-With Node 24, on macOS too, and without a cluster:
+`drill` is written in Rust, like virtax itself. On macOS too, and without a cluster:
 
 ```bash
-npm ci
-npm run check
-npm test
+cargo run -- --help
+cargo test
 test/run.sh
 ```
 

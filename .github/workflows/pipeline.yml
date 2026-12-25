@@ -46,16 +46,31 @@ jobs:
       - run: shellcheck -x -P SCRIPTDIR scripts/*.sh test/*.sh
       - run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color
       - run: test/run.sh
-      - run: node --test spike/search.test.mjs
 
-  node:
+  rust:
     concurrency:
-      group: node-${{ github.ref }}
+      group: rust-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     uses: maziazi-labs/ci-templates/.github/workflows/ci-universal.yml@v1.6.0
     with:
-      container-image: mirror.gcr.io/library/node:24-bookworm-slim
+      container-image: mirror.gcr.io/library/rust:1.99-bookworm
       test-command: |
+        rustup component add clippy rustfmt
+        cargo fmt --check
+        cargo clippy --locked --all-targets -- -D warnings
+        cargo test --locked
+
+  # The prototype, in TypeScript. This job goes away with the folder.
+  spike:
+    concurrency:
+      group: spike-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    uses: maziazi-labs/ci-templates/.github/workflows/ci-universal.yml@v1.6.0
+    with:
+      container-image: mirror.gcr.io/library/node:24-bookworm
+      test-command: |
+        apt-get update -qq && apt-get install -y -qq jq >/dev/null
+        cd spike
         npm ci
         npm run check
         npm test
@@ -63,7 +78,7 @@ jobs:
   ci-gate:
     name: ci gate
     if: always()
-    needs: [secrets, hygiene, scripts, node]
+    needs: [secrets, hygiene, scripts, rust, spike]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

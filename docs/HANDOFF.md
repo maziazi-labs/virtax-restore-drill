@@ -75,20 +75,24 @@ are included, so they are not independent.
 ## Architecture
 
 ```text
-cli.ts ─┬─ hunt.ts ──┬─ ops.ts       every valid sequence, or random ones
-        │            ├─ shrink.ts    shrinking and confirming
-        │            ├─ report.ts    JSON and a summary
-        │            └─ trial.ts ─── judge.ts   the rules for a finding
-        │                  │
-        ├─ (replay) ───────┤
-        │              cluster.ts    the contract
-        │                  ├─ virtax.ts ── vx.ts       the vx process and its time limits
-        │                  └─ test/made-up.ts          a made-up cluster
-        └─ check.ts ── virtax.ts    with the same function that starts a fork
+main.rs ─┬─ hunt.rs ─┬─ ops.rs       every valid sequence, or random ones
+         │           ├─ shrink.rs    shrinking and confirming
+         │           ├─ report.rs    JSON and a summary
+         │           └─ trial.rs ─── judge.rs   the rules for a finding
+         │                 │
+         ├─ (replay) ──────┤
+         │             cluster.rs    the contract
+         │                 ├─ virtax.rs ── vx.rs       the vx process and its time limits
+         │                 └─ tests/made_up            a made-up cluster
+         ├─ summary.rs                 adds up the shards
+         └─ check.rs ── virtax.rs    with the same function that starts a fork
 ```
 
-- TypeScript that Node 24 runs directly. No build step and no runtime dependency.
-- Only `virtax.ts` and `vx.ts` know virtax. They call the `vx` command with `--json`, not the SDK: `vx` is what has shown #2058,
+- Rust, as in virtax itself, with the crates that virtax uses: `clap`, `anyhow`, `thiserror`, and later `tokio`, `serde` and
+  `serde_json`. One package with a library and the binary `drill`. The shell scripts prepare servers. The prototype in `spike/` is
+  TypeScript and goes away in v0.3.0.
+- `tokio` runs on one thread (`current_thread`), so no future needs `Send`. Forks start together with `futures_util::future::join_all`.
+- Only `virtax.rs` and `vx.rs` know virtax. They call the `vx` command with `--json`, not the SDK: `vx` is what has shown #2058,
   and another path could change the timing.
 
 One trial:
@@ -103,68 +107,78 @@ One trial:
 
 ## Contracts
 
-`src/cluster.ts` is in the repository. The other modules have these signatures. Once a file exists, the file counts.
+`src/cluster.rs` is in the repository. The other modules have these signatures. Once a file exists, the file counts. What goes into a
+report derives `Serialize`, with field names as they are and enum values in kebab case: `"kind": "dead-point"`, `"outcome": "passed"`.
 
-```typescript
-// vx.ts: throws Refused, Stuck or Unclear of cluster.ts
-export function vx(args: string[], seconds: number): Promise<string>;
-// Runs `( COMMAND ); echo "drill-exit:$?"` with `sh -c` in the machine. That marker gives the exit code of the command.
-// Without the marker it was vx that failed: throw, never answer.
-export function inside(machine: string, command: string, seconds?: number): Promise<{ code: number; output: string }>;
+```rust
+// vx.rs
+/// `kill_on_drop(true)` and `tokio::time::timeout`: at the limit the child gets SIGKILL and nobody waits for its exit.
+pub async fn vx(args: &[&str], limit: Duration) -> Result<String, Trouble>;
+pub struct Said { pub code: i32, pub output: String }
+/// Runs `( COMMAND ); echo "drill-exit:$?"` with `sh -c` in the machine. That marker gives the exit code of the command.
+/// Without the marker it was vx that failed: an error, never an answer.
+pub async fn inside(machine: &str, command: &str, limit: Duration) -> Result<Said, Trouble>;
 
-// virtax.ts
-export function connect(): Promise<Cluster>;
-export type Started = { state: "runs"; machine: string } | Exclude<Look, { state: "runs" }>;
-export type ForkOptions = { prefix: string; network: string; boot?: string }; // boot: another boot disk (K7), copied first
-// Copies the disks of the point, starts the fork, runs the probe, then removes the fork and the copies.
-export function withFork<T>(point: string, options: ForkOptions, probe: (fork: Started) => Promise<T>): Promise<T>;
-export function readWitness(machine: string): Promise<Witness>;
+// virtax.rs
+pub struct Virtax { /* image and networks */ }      // implements Cluster
+pub async fn connect() -> anyhow::Result<Virtax>;
+pub enum Started { Runs(String), Not(Look) }        // the ID of the fork, or a Look that is not Runs
+pub struct ForkOptions<'a> { pub prefix: &'a str, pub network: &'a str, pub boot: Option<&'a str> } // boot: another boot disk (K7), copied first
+/// Copies the disks of the point, starts the fork, runs the probe, then removes the fork and the copies.
+pub async fn with_fork<T>(point: &str, options: ForkOptions<'_>, probe: impl AsyncFnOnce(Started) -> T) -> anyhow::Result<T>;
+pub async fn read_witness(machine: &str) -> Result<Witness, Trouble>;
 
-// ops.ts
-export type Op = "write" | "capture" | "plug" | "unplug" | "hibernate" | "pause";
-export function rng(seed: number): () => number;
-export function valid(sequence: readonly Op[]): boolean;                // not empty, and the rule for plug and unplug
-export function all(upTo: number): Op[][];                              // shortest first, Fisher-Yates per length with rng(1)
-export function shard(sequences: Op[][], k: number, n: number): Op[][]; // i % n === k - 1
-export function generate(random: () => number, length: number): Op[];   // always has a capture, as in the spike
-export function shorter(sequence: Op[]): Op[][];                        // valid, different, and one step shorter
+// ops.rs
+pub enum Op { Write, Capture, Plug, Unplug, Hibernate, Pause }          // "write", "capture", ... on the command line and in JSON
+pub struct Rng(u32);                                                    // mulberry32, the same numbers as rng() of the spike
+pub fn valid(sequence: &[Op]) -> bool;                                  // not empty, and the rule for plug and unplug
+pub fn all(up_to: usize) -> Vec<Vec<Op>>;                               // shortest first, Fisher-Yates per length with seed 1
+pub fn shard(sequences: Vec<Vec<Op>>, k: usize, n: usize) -> Vec<Vec<Op>>; // i % n == k - 1
+pub fn generate(random: &mut Rng, length: usize) -> Vec<Op>;            // always has a capture, as in the spike
+pub fn shorter(sequence: &[Op]) -> Vec<Vec<Op>>;                        // valid, different, and one step shorter
 
-// judge.ts
-export type Kind = "dead-point" | "wrong-data" | "stuck" | "source-lost";
-export type Finding = { kind: Kind; step: number; reason: string };
-export function wrongWith(seen: Witness, completed: number[], asked: number[]): string | undefined;
-export function judge(look: Look, completed: number[], asked: number[], step: number): Finding | undefined;
-export function signature(finding: Finding): string;                    // kind and reason, without IDs and numbers
+// judge.rs
+pub enum Kind { DeadPoint, WrongData, Stuck, SourceLost }               // "dead-point", ... in JSON
+pub struct Finding { pub kind: Kind, pub step: usize, pub reason: String }
+pub fn wrong_with(seen: &Witness, completed: &[u64], asked: &[u64]) -> Option<String>;
+pub fn judge(look: &Look, completed: &[u64], asked: &[u64], step: usize) -> Option<Finding>;
+pub fn signature(finding: &Finding) -> String;                          // kind and reason, without IDs and numbers
 
-// trial.ts
-export type Outcome = "failed" | "passed" | "refused" | "unclear";
-export type Result = {
-  sequence: Op[]; outcome: Outcome; findings: Finding[];
-  refused: { step: number; op: Op; said: string }[];
-  points: { step: number; state: Look["state"] }[];
-  unclear: string[];   // reasons, also when the source machine could not be made
-  slow: number[];      // steps whose wake took more than 60 seconds
-  started: boolean; leftover: number; seconds: number;
-};
-export function trial(cluster: Cluster, sequence: Op[]): Promise<Result>; // calls clean() first
+// trial.rs
+pub enum Outcome { Failed, Passed, Refused, Unclear }
+pub struct Refusal { pub step: usize, pub op: Op, pub said: String }
+pub struct PointSeen { pub step: usize, pub state: String }             // runs, dead, stuck, failed or unclear
+pub struct Trial {
+    pub sequence: Vec<Op>, pub outcome: Outcome, pub findings: Vec<Finding>,
+    pub refused: Vec<Refusal>, pub points: Vec<PointSeen>,
+    pub unclear: Vec<String>,   // reasons, also when the source machine could not be made
+    pub slow: Vec<usize>,       // steps whose wake took more than 60 seconds
+    pub started: bool, pub leftover: usize, pub seconds: f64,
+}
+pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Trial>; // calls clean() first
 
-// shrink.ts
-export type Try = (sequence: Op[]) => Promise<Outcome>;                 // failed only with the same signature
-export type Count = { sequence: Op[]; failed: number; of: number };
-export type Confirmed = Count & { minimal: "yes" | "no" | "unknown"; shorter: Count[]; longer?: Count };
-export function shrink(sequence: Op[], attempt: Try, needsCapture: boolean, expired: () => boolean): Promise<Op[][]>; // original first, shortest last
-export function confirm(accepted: Op[][], attempt: Try, needsCapture: boolean, expired: () => boolean): Promise<Confirmed>;
+// shrink.rs: `attempt` answers Failed only for the same signature
+pub enum Minimal { Yes, No, Unknown }
+pub struct Count { pub sequence: Vec<Op>, pub failed: usize, pub of: usize }
+pub struct Confirmed { pub main: Count, pub minimal: Minimal, pub shorter: Vec<Count>, pub longer: Option<Count> }
+pub async fn shrink(
+    sequence: &[Op], attempt: impl AsyncFnMut(&[Op]) -> anyhow::Result<Outcome>, needs_capture: bool, expired: impl Fn() -> bool,
+) -> anyhow::Result<Vec<Vec<Op>>>; // the original first, the shortest last
+pub async fn confirm(
+    accepted: &[Vec<Op>], attempt: impl AsyncFnMut(&[Op]) -> anyhow::Result<Outcome>, needs_capture: bool, expired: impl Fn() -> bool,
+) -> anyhow::Result<Confirmed>;
 
-// hunt.ts
-export type Ended = "done" | "time" | "errors" | "leftovers" | "sick";
-export type Group = { kind: Kind; reason: string; needsCapture: boolean; sequences: Op[][]; confirmed?: Confirmed };
-export type Repeat = Count & { kind: Kind; reason: string };
-export type About = { mode: "sweep" | "seed"; virtax: string; run: string; planned: number }; // planned: 0 for a seed
-export type Report = { about: About; ended: Ended; results: Result[]; repeats: Repeat[]; groups: Group[] };
-export function hunt(
-  cluster: Cluster, about: About, sequences: Iterable<Op[]>,
-  limits: { seconds: number; shrinkSeconds: number }, save: (report: Report) => void,
-): Promise<Report>;
+// hunt.rs
+pub enum Ended { Done, Time, Errors, Leftovers, Sick }
+pub struct Group { pub kind: Kind, pub reason: String, pub needs_capture: bool, pub sequences: Vec<Vec<Op>>, pub confirmed: Option<Confirmed> }
+pub struct Repeat { pub count: Count, pub kind: Kind, pub reason: String }
+pub enum Mode { Sweep, Seed }
+pub struct About { pub mode: Mode, pub virtax: String, pub run: String, pub planned: usize } // planned: 0 for a seed
+pub struct Report { pub about: About, pub ended: Ended, pub results: Vec<Trial>, pub repeats: Vec<Repeat>, pub groups: Vec<Group> }
+pub struct Limits { pub search: Duration, pub shrink: Duration }
+pub async fn hunt(
+    cluster: &impl Cluster, about: About, sequences: impl Iterator<Item = Vec<Op>>, limits: Limits, save: impl FnMut(&Report) -> anyhow::Result<()>,
+) -> anyhow::Result<Report>;
 ```
 
 - **`step`** is the index of an operation, from 0. For a point it is the index of its `capture`. For the last witness of the
@@ -172,8 +186,8 @@ export function hunt(
 - **`completed`** are the numbers whose write was done, for a point before its capture was asked for. **`asked`** are all numbers
   whose write was tried.
 - **Reasons of `wrong-data`** name no numbers, so one kind of damage does not become several groups.
-- **`Try`** repeats `refused` and `unclear` at most twice. A finding with another signature is `unclear`, not `failed`.
-- **`needsCapture`** is false for `source-lost`, and for `stuck` on an operation or on the last witness of the source machine.
+- **`attempt`** repeats `refused` and `unclear` at most twice. A finding with another signature is `unclear`, not `failed`.
+- **`needs_capture`** is false for `source-lost`, and for `stuck` on an operation or on the last witness of the source machine.
 - **`About`:** `virtax` comes from `VIRTAX_VERSION`, and `run` is the shard or the seed.
 
 ## Results
@@ -206,7 +220,7 @@ The reason is `waiting`, or else why the start was called off. The phase of a ma
 **Which error a message becomes.** `/\b(room|capacity)\b/` and lost connections are `Unclear`. Any other message of `vx` is
 `Refused` during an operation, and `Unclear` while a machine is made or a point is looked at. After `vx point wait` fails, read
 the state with `vx point get --json`: `failed` is a `Look` of `failed`, not `unclear`. An error that does not come from `vx` is
-thrown on and ends in exit 70.
+`Trouble::Broken`. It is passed on and ends in exit 70, as does a panic.
 
 | Outcome of a trial | When |
 | --- | --- |
@@ -219,8 +233,8 @@ thrown on and ends in exit 70.
 
 ## Limits and cleanup
 
-`vx` has no time limit of its own. `vx.ts` kills the process with `SIGKILL`, closes its pipes, and answers at once without waiting
-for the exit.
+`vx` has no time limit of its own. `vx.rs` starts it with `kill_on_drop(true)` and waits inside `tokio::time::timeout`. At the limit the
+process gets `SIGKILL`, its pipes are closed, and the answer comes at once without waiting for the exit.
 
 | Call | Limit |
 | --- | --- |
@@ -297,7 +311,7 @@ five choices at every step: 5 + 25 + 125 + 625 = **780 sequences**, of which 340
    Otherwise `capture capture plug`, which nearly always fails, disappears behind `capture plug`, which seldom does.
 4. Run every shorter version 5 times: without one operation, or without one pair of `plug` and `unplug`.
 
-A candidate without `capture` is tried only when `needsCapture` is false.
+A candidate without `capture` is tried only when `needs_capture` is false.
 
 - **`of`** counts only `failed` and `passed`.
 - **`minimal`** is `yes` when the sequence failed at least 3 of 5, at least one shorter version was tried, and every shorter version
@@ -315,9 +329,11 @@ drill hunt   --disposable [--up-to 4] [--shard K/N] [--seconds 3600] [--shrink-s
 drill hunt   --disposable --seed N [--length 8] [--seconds 1680] [--shrink-seconds 2400]
 drill replay --disposable [--times 1] [--faults] OPERATION...
 drill check  POINT [--check "COMMAND"]
+drill summary DIRECTORY
 ```
 
-`drill` is `node src/cli.ts`. Reports go to `results/`: `sweep-K.json`, `seed-N.json`, and `replay.json` as a `Result[]`.
+`drill` is `cargo run --release --`, or `target/release/drill` after `cargo build --release`. Reports go to `results/`: `sweep-K.json`, `seed-N.json`, and `replay.json` as a list of `Trial`. `summary` adds up
+the ten reports of a sweep and exits with 0 only when K1 and the sweep half of K2 are met.
 
 | Exit | `hunt` | `replay` | `check` |
 | --- | --- | --- | --- |
@@ -402,7 +418,7 @@ A green `replay` job is not a passed gate: exit 0 and 1 both make it green. Read
 
 | If | Then |
 | --- | --- |
-| G1 fails, and the spike shows `dead-point` at least 3 times in the same job | Compare the times of the operations in both logs, then fix `virtax.ts` |
+| G1 fails, and the spike shows `dead-point` at least 3 times in the same job | Compare the times of the operations in both logs, then fix `virtax.rs` |
 | G1 fails, and so does the spike | Run `scripts/dead-point.sh at-once`. If that fails too, check whether the release or the runner changed before writing code |
 | `tmpfs` is refused in a machine | Use `/dev/shm`. If there is none, R2 checks only the disk, and fault mode is dropped |
 | `sync /proof` is not supported | Write with `dd`, `oflag=append conv=notrunc,fsync` |

@@ -32,6 +32,9 @@ credentials.*
 .npmrc
 .netrc
 
+# Rust
+target/
+
 # Node
 node_modules/
 *.tsbuildinfo

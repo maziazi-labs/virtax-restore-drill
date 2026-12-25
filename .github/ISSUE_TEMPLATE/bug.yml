@@ -22,6 +22,6 @@ body:
     id: version
     attributes:
       label: Versions
-      description: Output of `node src/cli.ts version`, and the virtax release
+      description: Output of `drill --version`, and the virtax release
     validations:
       required: true

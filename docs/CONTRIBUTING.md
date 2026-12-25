@@ -8,16 +8,18 @@
 3. Open a pull request with `Closes #<issue>` in the body.
 4. Get `ci gate` green and pass the review. A maintainer squash-merges.
 
-One pull request covers one issue. A change to `src/cluster.ts` is a contract change and gets its own pull request.
+One pull request covers one issue. A change to `src/cluster.rs` is a contract change and gets its own pull request.
 
 ## Checks
 
-You need Node 24, `shellcheck`, `actionlint` and `jq`. Run what CI runs:
+You need Rust (`rust-toolchain.toml` names the version), `shellcheck`, `actionlint` and `jq`, and Node 24 for the prototype. Run
+what CI runs:
 
 ```bash
-npm ci
-npm run check
-npm test
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+npm --prefix spike ci && npm --prefix spike run check && npm --prefix spike test
 test/run.sh
 shellcheck -x -P SCRIPTDIR scripts/*.sh test/*.sh
 actionlint
@@ -26,8 +28,7 @@ actionlint
 These run without a cluster. What needs real virtax runs on GitHub-hosted runners: `virtax.yml` on every pull request, and
 `hunt.yml` by hand. Neither is a required check, because both depend on a race.
 
-There is no build step: Node runs the TypeScript, and `tsc` only checks types. There are no runtime dependencies, and a
-pull request that adds one needs a reason in its issue.
+The crates are the ones that virtax itself builds on. A pull request that adds another needs a reason in its issue.
 
 ## Commits and releases
 
