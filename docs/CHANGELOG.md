@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.1.0...v0.2.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** replay one sequence ([#45](https://github.com/maziazi-labs/virtax-restore-drill/issues/45)) ([7033a11](https://github.com/maziazi-labs/virtax-restore-drill/commit/7033a11c08be41ae824a8470838a7ab000fd4bff))
+* **virtax:** call vx with time limits that hold ([#40](https://github.com/maziazi-labs/virtax-restore-drill/issues/40)) ([8610d90](https://github.com/maziazi-labs/virtax-restore-drill/commit/8610d902da43955c2d9eea161cf543aff954b947))
+* **virtax:** decide what a failed wake means ([#43](https://github.com/maziazi-labs/virtax-restore-drill/issues/43)) ([393da27](https://github.com/maziazi-labs/virtax-restore-drill/commit/393da27d51cc03f4daf721f8fad9e86dbe2ade40))
+* **virtax:** make, change and remove a source machine ([#42](https://github.com/maziazi-labs/virtax-restore-drill/issues/42)) ([3a6503d](https://github.com/maziazi-labs/virtax-restore-drill/commit/3a6503d665c5c502583c402890852344a7862b32))
+* **virtax:** start a fork and read its witness ([#44](https://github.com/maziazi-labs/virtax-restore-drill/issues/44)) ([843b6b5](https://github.com/maziazi-labs/virtax-restore-drill/commit/843b6b5211e9762d32e3d2c5ebebc8ffffb39fc6))
+
 ## 0.1.0 (2026-12-26)
 
 
