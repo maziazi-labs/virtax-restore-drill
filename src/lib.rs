@@ -2,6 +2,7 @@
 //! `docs/HANDOFF.md` says how it must behave.
 
 pub mod cluster;
+pub mod hunt;
 pub mod judge;
 pub mod ops;
 pub mod shrink;
