@@ -1,6 +1,7 @@
 # Runs real virtax on a GitHub-hosted runner (nested KVM), one fresh single-node cluster per job.
-# mode=probe asks the open questions and writes results/samples/. The spike search stays available as mode=spike,
-# with seeds 1 to 4 as before. `list` is a JSON list that becomes the matrix of the probe run.
+# mode=probe asks the open questions and writes results/samples/. mode=replay builds `drill` once,
+# then runs `drill replay` on every entry of `list`, one fresh cluster per entry. The spike search stays
+# available as mode=spike, with seeds 1 to 4 as before. `list` is a JSON list that becomes the matrix.
 name: hunt
 
 on:
@@ -12,6 +13,7 @@ on:
         default: probe
         options:
           - probe
+          - replay
           - spike
       list:
         description: A JSON list that becomes the matrix
@@ -38,6 +40,28 @@ defaults:
     shell: bash
 
 jobs:
+  build:
+    if: inputs.mode == 'replay'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+
+      - name: Build drill
+        run: cargo build --release --locked
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drill
+          path: target/release/drill
+          if-no-files-found: error
+
   probe:
     if: inputs.mode == 'probe'
     runs-on: ubuntu-26.04
@@ -74,6 +98,89 @@ jobs:
         if: always()
         with:
           name: probe-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+
+  replay:
+    if: inputs.mode == 'replay'
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.list) }}
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+      TIMES: ${{ inputs.times }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: drill
+          path: bin
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install virtax
+        timeout-minutes: 8
+        run: |
+          chmod +x bin/drill
+          scripts/virtax-up.sh
+
+      - name: Replay
+        id: replay
+        timeout-minutes: 24
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          mkdir -p results
+          read -r -a operations <<< "$TARGET"
+          set +e
+          ./bin/drill replay --disposable --times "$TIMES" "${operations[@]}" 2>&1 | tee results/replay.log
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "drill exited with $code"
+          if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+            exit "$code"
+          fi
+
+      - name: Compare with the spike when dead-point is rare
+        if: steps.replay.outcome == 'success' && matrix.target == 'capture capture plug' && inputs.times == '5'
+        timeout-minutes: 16
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          count=$(jq '[.[] | .findings[] | select(.kind == "dead-point")] | length' results/replay.json)
+          echo "dead-point findings: $count"
+          if [ "$count" -ge 3 ]; then
+            exit 0
+          fi
+          mkdir -p results/spike
+          for try in 1 2 3 4 5; do
+            set +e
+            node spike/hunt.ts replay capture capture plug 2>&1 | tee "results/spike/replay-$try.log"
+            code=${PIPESTATUS[0]}
+            set -e
+            echo "spike replay $try exited with $code"
+          done
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      # results/ only: .virtax/ holds the cluster's keys.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: replay-${{ strategy.job-index }}
           path: results/
           if-no-files-found: ignore
 
