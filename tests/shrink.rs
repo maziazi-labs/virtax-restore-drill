@@ -318,6 +318,36 @@ fn minimal_is_unknown_when_time_runs_out() {
 }
 
 #[test]
+fn a_shorter_version_that_failed_makes_minimal_no_even_if_time_runs_out() {
+    let main = vec![Op::Write, Op::Capture, Op::Pause];
+    let calls = Cell::new(0);
+    let attempt = async |_: &[Op]| -> anyhow::Result<Outcome> {
+        calls.set(calls.get() + 1);
+        Ok(Outcome::Failed)
+    };
+    let expired = || calls.get() >= 10;
+    let accepted = vec![main.clone()];
+    let confirmed = block_on(confirm(&accepted, attempt, false, expired)).expect("confirm");
+    assert_eq!(
+        confirmed.main,
+        Count {
+            sequence: main,
+            failed: 5,
+            of: 5,
+        }
+    );
+    assert_eq!(
+        confirmed.shorter,
+        vec![Count {
+            sequence: vec![Op::Capture, Op::Pause],
+            failed: 5,
+            of: 5,
+        }]
+    );
+    assert_eq!(confirmed.minimal, Minimal::No);
+}
+
+#[test]
 fn minimal_is_unknown_when_no_shorter_version_was_tried() {
     let sequence = vec![Op::Capture];
     let attempt = async |_: &[Op]| -> anyhow::Result<Outcome> { Ok(Outcome::Failed) };

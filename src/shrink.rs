@@ -145,10 +145,10 @@ pub async fn confirm(
             }
         }
     }
-    let minimal = if ran_out {
-        Minimal::Unknown
-    } else if shorter_counts.iter().any(|count| count.failed > 0) {
+    let minimal = if shorter_counts.iter().any(|count| count.failed > 0) {
         Minimal::No
+    } else if ran_out {
+        Minimal::Unknown
     } else if main.failed >= 3 && !shorter_counts.is_empty() {
         Minimal::Yes
     } else {
