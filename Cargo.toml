@@ -1,6 +1,6 @@
 [package]
 name = "virtax-restore-drill"
-version = "0.2.0"
+version = "0.3.0"
 description = "Finds the operations after which a ready virtax point does not restore"
 repository = "https://github.com/maziazi-labs/virtax-restore-drill"
 license = "Apache-2.0"
