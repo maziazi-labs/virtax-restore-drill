@@ -4,6 +4,7 @@
 pub mod cluster;
 pub mod judge;
 pub mod ops;
+pub mod shrink;
 pub mod trial;
 pub mod virtax;
 pub mod vx;
