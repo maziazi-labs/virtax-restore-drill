@@ -2,7 +2,7 @@
 
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,8 @@ const BROKEN: u8 = 70;
 const USAGE: u8 = 2;
 /// A finding in at least one try.
 const FINDING: u8 = 1;
+/// K1 or K2 was not met, or a shard is missing.
+const NOT_MET: u8 = 1;
 /// No finding, but at least one try was refused or unclear.
 const UNJUDGED: u8 = 3;
 
@@ -38,6 +40,8 @@ enum Command {
     Hunt(Hunt),
     /// Run one sequence of operations
     Replay(Replay),
+    /// Add up the ten reports of a sweep and judge K1 and the sweep half of K2
+    Summary(Summary),
     /// Check one point of your own (not built yet)
     Check,
 }
@@ -90,6 +94,7 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
         Command::Hunt(args) => hunt(args),
         Command::Replay(args) => replay(args),
+        Command::Summary(args) => summary(&args.directory),
         Command::Check => {
             eprintln!("drill: check is not built yet");
             Ok(USAGE)
