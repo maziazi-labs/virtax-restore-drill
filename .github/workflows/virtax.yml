@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [smoke, at-once, control]
+        check: [smoke, at-once, control, swapped-disk]
     env:
       VIRTAX_VERSION: ${{ inputs.version || '0.1.20' }}
       TRIES: ${{ inputs.tries || '3' }}
@@ -37,6 +37,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Build the live test
+        if: matrix.check == 'swapped-disk'
+        timeout-minutes: 10
+        run: cargo test --locked --test live --no-run
 
       - name: Install virtax
         timeout-minutes: 8
@@ -53,7 +58,7 @@ jobs:
           scripts/smoke.sh
 
       - name: Reproduce boxd-sh/virtax#2058
-        if: matrix.check != 'smoke'
+        if: matrix.check == 'at-once' || matrix.check == 'control'
         timeout-minutes: 15
         env:
           CHECK: ${{ matrix.check }}
@@ -61,6 +66,14 @@ jobs:
           source .virtax/env
           echo "::add-mask::$VIRTAX_API_KEY"
           scripts/dead-point.sh "$CHECK"
+
+      - name: Swap the boot disk of a second point
+        if: matrix.check == 'swapped-disk'
+        timeout-minutes: 15
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          cargo test --locked --test live swapped_disk -- --ignored
 
       - name: Logs of virtax
         if: failure()
