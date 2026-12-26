@@ -14,6 +14,7 @@
 //! - `called-off`: text that `machine get` shows as `calledOff.why`
 //! - `die-on-plug`: text that stops the machine, as `calledOff`, when the next disk is plugged
 //! - `drop-caches-fails`: when present, `drop_caches` inside a machine exits 1
+//! - `abort-wake`: when present, `machine wake` dies by a signal
 
 use std::env;
 use std::fs;
@@ -388,6 +389,10 @@ fn main() -> ExitCode {
         }
         save(&dir, &state);
         thread::sleep(seconds);
+    }
+    if words.at(1) == Some("wake") && control(&dir, "abort-wake").is_some() {
+        // Killed by a signal, so `vx` itself broke and not the cluster.
+        std::process::abort();
     }
     if refused_wake(&dir, &words) {
         return print_failure(

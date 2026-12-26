@@ -185,6 +185,32 @@ fn a_wake_that_works_is_not_slow() {
 }
 
 #[test]
+fn a_wake_killed_by_a_signal_stays_broken() {
+    let bench = Bench::new();
+    run_child("child_wake_broken", &bench);
+}
+
+#[test]
+#[ignore = "runs inside a child process whose PATH starts with the fake vx"]
+fn child_wake_broken() {
+    let cluster = block_on(connect()).expect("connect");
+    let mut source = block_on(cluster.start()).expect("start");
+    fs::write(state_dir().join("abort-wake"), "1").expect("an abort-wake file");
+    match block_on(source.hibernate()) {
+        Err(Trouble::Broken(error)) => {
+            assert!(error.to_string().contains("killed by a signal"), "{error}");
+        }
+        other => panic!("expected Broken, got {other:?}"),
+    }
+    // A broken wake does not ask the machine for its state.
+    let calls = fs::read_to_string(state_dir().join("calls")).unwrap_or_default();
+    assert!(
+        !calls.lines().any(|call| call.starts_with("machine get ")),
+        "{calls}"
+    );
+}
+
+#[test]
 #[ignore = "runs inside a child process whose PATH starts with the fake vx"]
 fn child_wake_works() {
     let cluster = block_on(connect()).expect("connect");
