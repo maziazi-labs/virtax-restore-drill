@@ -329,7 +329,7 @@ impl Cluster for Virtax {
             extra,
             points: 0,
         };
-        source.write(0).await?;
+        making(source.write(0).await)?;
         tokio::time::sleep(SETTLE).await;
         Ok(source)
     }
