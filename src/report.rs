@@ -30,6 +30,27 @@ pub fn path(about: &About) -> PathBuf {
     Path::new(DIRECTORY).join(file_name(about))
 }
 
+/// The temporary file used to write the report, in the same directory so that the rename stays on one file system.
+pub fn temp_path(about: &About) -> PathBuf {
+    Path::new(DIRECTORY).join(temp_name(&file_name(about)))
+}
+
+fn temp_name(name: &str) -> String {
+    format!(".{name}.tmp")
+}
+
+/// Removes the report and its temporary file of an earlier run of the same shard or seed.
+pub fn remove(about: &About) {
+    remove_in(Path::new(DIRECTORY), about);
+}
+
+/// Removes the report and its temporary file in `dir`.
+pub fn remove_in(dir: &Path, about: &About) {
+    let name = file_name(about);
+    let _ = fs::remove_file(dir.join(&name));
+    let _ = fs::remove_file(dir.join(temp_name(&name)));
+}
+
 /// Writes the report to `results/`, through a temporary file and a rename.
 pub fn write(report: &Report) -> anyhow::Result<PathBuf> {
     write_in(Path::new(DIRECTORY), report)
@@ -41,15 +62,19 @@ pub fn write_in(dir: &Path, report: &Report) -> anyhow::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let name = file_name(&report.about);
     let target = dir.join(&name);
-    let temp = dir.join(format!(".{name}.tmp"));
-    let text = format!("{}\n", serde_json::to_string_pretty(report)?);
-    let mut file = File::create(&temp)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    if let Err(error) = fs::rename(&temp, &target) {
+    let temp = dir.join(temp_name(&name));
+    let written = (|| -> anyhow::Result<()> {
+        let text = format!("{}\n", serde_json::to_string_pretty(report)?);
+        let mut file = File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, &target)?;
+        Ok(())
+    })();
+    if let Err(error) = written {
         let _ = fs::remove_file(&temp);
-        return Err(error.into());
+        return Err(error);
     }
     Ok(target)
 }

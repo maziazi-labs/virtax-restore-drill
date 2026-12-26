@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use drill::hunt::{About, Ended, Group, Mode, Repeat, Report};
 use drill::judge::Kind;
 use drill::ops::Op;
-use drill::report::{exit_code, file_name, path, summary, write_in};
+use drill::report::{exit_code, file_name, path, remove_in, summary, temp_path, write_in};
 use drill::shrink::{Confirmed, Count, Minimal};
 use drill::trial::{Outcome, Trial};
 use serde_json::Value;
@@ -116,6 +116,26 @@ fn writing_goes_through_a_temporary_file_and_a_rename() {
     assert_eq!(json["ended"], "time");
     assert_eq!(json["results"].as_array().map(Vec::len), Some(2));
     assert_eq!(file_names(&dir), vec!["sweep-1.json".to_owned()]);
+}
+
+#[test]
+fn a_stale_temporary_file_is_replaced_and_remove_cleans_both() {
+    let dir = temp_dir();
+    fs::create_dir_all(&dir).expect("a temp dir");
+    let about = about(Mode::Sweep, "1/10");
+    fs::write(dir.join(".sweep-1.json.tmp"), "half").expect("a stale temp file");
+    let report = report(about.clone());
+    write_in(&dir, &report).expect("the report was written");
+    assert_eq!(file_names(&dir), vec!["sweep-1.json".to_owned()]);
+    assert_eq!(
+        temp_path(&about),
+        PathBuf::from("results/.sweep-1.json.tmp")
+    );
+
+    // `remove_in` clears both the report and a temporary file left by a killed write.
+    fs::write(dir.join(".sweep-1.json.tmp"), "half").expect("a stale temp file");
+    remove_in(&dir, &about);
+    assert_eq!(file_names(&dir), Vec::<String>::new());
 }
 
 fn file_names(dir: &std::path::Path) -> Vec<String> {

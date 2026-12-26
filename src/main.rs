@@ -202,12 +202,12 @@ async fn run_hunt(
     limits: Limits,
 ) -> anyhow::Result<u8> {
     let began = Instant::now();
-    let report_path = report::path(&about);
-    // A report of an earlier run must not look like the report of this one when it stops before the first trial.
-    let _ = fs::remove_file(&report_path);
     let inner = connect().await?;
     let cluster = Logged { inner, began };
     cluster.note("connect: done");
+    // A report of an earlier run must not look like the report of this one when it stops before the first trial.
+    // It is removed only after the connection works, so a failed connection does not lose the earlier report.
+    report::remove(&about);
     let save = |report: &Report| -> anyhow::Result<()> {
         let path = report::write(report)?;
         note(
