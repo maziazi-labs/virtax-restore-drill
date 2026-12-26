@@ -7,6 +7,14 @@
 //! - `hang`: text that makes a call hang (or `*` for every call); while it hangs it ignores `SIGTERM`
 //! - `refuse`: how many following calls to refuse with a conflict
 //! - `gone`: a name for objects that are listed but already gone when something is asked of them
+//! - `dead-wake`: the ID of a machine whose wake fails, with `calledOff` on the next `machine get`
+//! - `slow-wake`: seconds and a count; that many `machine wake` calls take that long, the machine running
+//! - `refuse-wake`: how many following `machine wake` calls to refuse with a conflict
+//! - `waiting`: text that `machine get` shows as `waiting`
+//! - `called-off`: text that `machine get` shows as `calledOff.why`
+//! - `die-on-plug`: text that stops the machine, as `calledOff`, when the next disk is plugged
+//! - `drop-caches-fails`: when present, `drop_caches` inside a machine exits 1
+//! - `abort-wake`: when present, `machine wake` dies by a signal
 
 use std::env;
 use std::fs;
@@ -294,6 +302,53 @@ fn is_ghost(id: &str, dir: &Path) -> bool {
     gone_name(dir).is_some() && matches!(id, "mch_gone" | "dsk_gone" | "net_gone" | "pnt_gone")
 }
 
+/// Whether the call is the wake of a machine that never comes back, as after `plug`.
+fn fails_wake(dir: &Path, words: &Words) -> bool {
+    if words.at(1) != Some("wake") {
+        return false;
+    }
+    let Some(id) = words.at(2) else { return false };
+    fs::read_to_string(dir.join("dead-wake"))
+        .map(|text| text.trim() == id)
+        .unwrap_or(false)
+}
+
+/// How many following `machine wake` calls take `slow-wake` seconds instead of answering at once.
+fn slow_wake(dir: &Path, words: &Words) -> Option<Duration> {
+    if words.at(1) != Some("wake") {
+        return None;
+    }
+    let text = fs::read_to_string(dir.join("slow-wake")).ok()?;
+    let mut parts = text.split_whitespace();
+    let seconds = parts.next()?.parse::<u64>().ok()?;
+    let count = parts
+        .next()
+        .and_then(|left| left.parse::<u32>().ok())
+        .unwrap_or(1);
+    if count == 0 {
+        return None;
+    }
+    let _ = fs::write(dir.join("slow-wake"), format!("{seconds} {}", count - 1));
+    Some(Duration::from_secs(seconds))
+}
+
+/// Takes one call off the `refuse-wake` count: only `machine wake` is refused, everything else works.
+fn refused_wake(dir: &Path, words: &Words) -> bool {
+    if words.at(1) != Some("wake") {
+        return false;
+    }
+    let path = dir.join("refuse-wake");
+    let Ok(text) = fs::read_to_string(&path) else {
+        return false;
+    };
+    let count = text.trim().parse::<u32>().unwrap_or(0);
+    if count == 0 {
+        return false;
+    }
+    let _ = fs::write(&path, (count - 1).to_string());
+    true
+}
+
 fn main() -> ExitCode {
     let dir = match env::var_os("FAKE_VX_DIR") {
         Some(dir) => PathBuf::from(dir),
@@ -321,6 +376,49 @@ fn main() -> ExitCode {
     }
     let words = parse(&args);
     let mut state = load(&dir);
+    if let Some(seconds) = slow_wake(&dir, &words) {
+        if let Some(machine) = state
+            .machines
+            .iter_mut()
+            .find(|machine| machine.id == words.at(2).unwrap_or(""))
+        {
+            machine.phase = "running".to_owned();
+            machine.wanted = "running".to_owned();
+            machine.waiting = None;
+            machine.called_off = None;
+        }
+        save(&dir, &state);
+        thread::sleep(seconds);
+    }
+    if words.at(1) == Some("wake") && control(&dir, "abort-wake").is_some() {
+        // Killed by a signal, so `vx` itself broke and not the cluster.
+        std::process::abort();
+    }
+    if refused_wake(&dir, &words) {
+        return print_failure(
+            &Failure::conflict("the wake was refused: the worker is still busy"),
+            json,
+        );
+    }
+    if fails_wake(&dir, &words) {
+        // The machine is gone: the wake is refused, and `vx machine get` says why it was called off.
+        if let Some(machine) = state
+            .machines
+            .iter_mut()
+            .find(|machine| machine.id == words.at(2).unwrap_or(""))
+        {
+            machine.phase = "stopped".to_owned();
+            machine.called_off = Some(
+                "the machine was lost while its block devices changed: the state has no such disk"
+                    .to_owned(),
+            );
+            save(&dir, &state);
+        }
+        return print_failure(
+            &Failure::conflict("the machine cannot be woken: its state is gone"),
+            json,
+        );
+    }
     let outcome = run(&mut state, &dir, &words, json);
     match outcome {
         Ok(code) => {
@@ -577,6 +675,11 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 name: device_name.to_owned(),
                 disk: disk.to_owned(),
             });
+            if let Some(why) = control(dir, "die-on-plug") {
+                machine.phase = "stopped".to_owned();
+                machine.wanted = "stopped".to_owned();
+                machine.called_off = Some(why);
+            }
             Ok(0)
         }
         ("machine", "unplug") => {
@@ -703,6 +806,13 @@ fn find_point<'a>(state: &'a mut State, dir: &Path, id: &str) -> Result<&'a mut 
         .ok_or_else(|| Failure::missing("no such point"))
 }
 
+/// The text of a control file, when it exists and is not empty.
+fn control(dir: &Path, name: &str) -> Option<String> {
+    let text = fs::read_to_string(dir.join(name)).ok()?;
+    let text = text.trim().to_owned();
+    if text.is_empty() { None } else { Some(text) }
+}
+
 /// The JSON of one machine, as `vx machine get --json` prints it.
 fn shown_machine(state: &State, dir: &Path, id: &str) -> Result<Value, Failure> {
     if is_ghost(id, dir) {
@@ -719,10 +829,10 @@ fn shown_machine(state: &State, dir: &Path, id: &str) -> Result<Value, Failure> 
         "phase": machine.phase,
         "wanted": machine.wanted,
     });
-    if let Some(waiting) = &machine.waiting {
+    if let Some(waiting) = control(dir, "waiting").or_else(|| machine.waiting.clone()) {
         answer["waiting"] = json!(waiting);
     }
-    if let Some(why) = &machine.called_off {
+    if let Some(why) = control(dir, "called-off").or_else(|| machine.called_off.clone()) {
         answer["calledOff"] = json!({ "doing": "start", "why": why });
     }
     Ok(answer)
@@ -740,6 +850,11 @@ fn exec(state: &mut State, dir: &Path, words: &Words) -> Result<u8, Failure> {
         failure.inside = true;
         return Err(failure);
     };
+    if machine.phase != "running" {
+        let mut failure = Failure::conflict(format!("the machine is {}", machine.phase));
+        failure.inside = true;
+        return Err(failure);
+    }
     let script = if words.rest.first().map(String::as_str) == Some("sh")
         && words.rest.get(1).map(String::as_str) == Some("-c")
     {
@@ -752,14 +867,14 @@ fn exec(state: &mut State, dir: &Path, words: &Words) -> Result<u8, Failure> {
         .and_then(|rest| rest.strip_suffix(" ); echo \"drill-exit:$?\""))
         .unwrap_or(&script)
         .to_owned();
-    let (code, output) = speak(machine, &command);
+    let (code, output) = speak(dir, machine, &command);
     print!("{output}");
     println!("drill-exit:{code}");
     Ok(u8::try_from(code.rem_euclid(256)).unwrap_or(255))
 }
 
 /// Runs the small shell programs the drill sends into a machine.
-fn speak(machine: &mut Machine, command: &str) -> (i32, String) {
+fn speak(dir: &Path, machine: &mut Machine, command: &str) -> (i32, String) {
     let mut output = String::new();
     let mut code = 0;
     for part in command.split("&&") {
@@ -767,7 +882,7 @@ fn speak(machine: &mut Machine, command: &str) -> (i32, String) {
         if part.is_empty() {
             continue;
         }
-        let (part_code, part_output) = speak_part(machine, part);
+        let (part_code, part_output) = speak_part(dir, machine, part);
         output.push_str(&part_output);
         code = part_code;
         if code != 0 {
@@ -777,7 +892,7 @@ fn speak(machine: &mut Machine, command: &str) -> (i32, String) {
     (code, output)
 }
 
-fn speak_part(machine: &mut Machine, part: &str) -> (i32, String) {
+fn speak_part(dir: &Path, machine: &mut Machine, part: &str) -> (i32, String) {
     // `if [ -e PATH ]; then CAT; fi`
     if let Some(rest) = part.strip_prefix("if [ -e ") {
         let Some((path, then)) = rest.split_once(" ]; then ") else {
@@ -790,11 +905,17 @@ fn speak_part(machine: &mut Machine, part: &str) -> (i32, String) {
             .trim_end_matches(';')
             .trim();
         if exists(machine, path) {
-            return speak_part(machine, body);
+            return speak_part(dir, machine, body);
         }
         return (0, String::new());
     }
-    if part.starts_with("mkdir") || part.starts_with("sync") || part.contains("drop_caches") {
+    if part.contains("drop_caches") {
+        if control(dir, "drop-caches-fails").is_some() {
+            return (1, String::new());
+        }
+        return (0, String::new());
+    }
+    if part.starts_with("mkdir") || part.starts_with("sync") {
         return (0, String::new());
     }
     if let Some(number) = appended_to(part, "/proof") {

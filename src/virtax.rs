@@ -411,37 +411,19 @@ impl Source for VirtaxSource {
 
     /// Hibernates and wakes. Answers true when the wake took more than 60 seconds.
     ///
-    /// A wake that fails gets 60 more, with `vx machine get`: the table in "Results" of `docs/HANDOFF.md`.
+    /// A wake that fails or takes more than 60 seconds gets 60 more, with `vx machine get`: the table in
+    /// "Results" of `docs/HANDOFF.md`, through [`wake_verdict`].
     async fn hibernate(&mut self) -> Result<bool, Trouble> {
-        let began = Instant::now();
         vx(
             &["machine", "hibernate", &self.id, "--wait"],
             OPERATION_LIMIT,
         )
         .await?;
+        let began = Instant::now();
         match vx(&["machine", "wake", &self.id, "--wait"], OPERATION_LIMIT).await {
             Ok(_) => Ok(began.elapsed() > SLOW_WAKE),
-            Err(trouble) => {
-                let value = match vx(&["machine", "get", &self.id, "--json"], OPERATION_LIMIT).await
-                {
-                    Ok(text) => parse_json(&text),
-                    Err(_) => {
-                        return Err(Trouble::Unclear(format!(
-                            "vx machine get kept failing after the wake failed: {trouble}"
-                        )));
-                    }
-                };
-                if value.get("phase").and_then(Value::as_str) == Some("running") {
-                    return Ok(true);
-                }
-                match machine_reason(&value) {
-                    Some(reason) if has_room_or_capacity(&reason) => Err(Trouble::Unclear(reason)),
-                    Some(reason) => Err(Trouble::Lost(reason)),
-                    None => Err(Trouble::Stuck(format!(
-                        "the machine did not wake: {trouble}"
-                    ))),
-                }
-            }
+            Err(Trouble::Broken(error)) => Err(Trouble::Broken(error)),
+            Err(trouble) => wake_verdict(&self.id, &trouble).await,
         }
     }
 
@@ -452,7 +434,67 @@ impl Source for VirtaxSource {
     }
 
     async fn read(&mut self) -> Result<Witness, Trouble> {
-        read_witness(&self.id).await
+        source_witness(&self.id).await
+    }
+}
+
+/// Reads the witness of the source machine, and when that fails uses the table for a wake in "Results" of
+/// `docs/HANDOFF.md` on `vx machine get`.
+async fn source_witness(machine: &str) -> Result<Witness, Trouble> {
+    match read_witness(machine).await {
+        Ok(witness) => Ok(witness),
+        // No capacity, no answer from the API, or dropping the caches failed: the trial does not count.
+        Err(trouble @ Trouble::Unclear(_)) => Err(trouble),
+        Err(Trouble::Broken(error)) => Err(Trouble::Broken(error)),
+        Err(trouble) => match wake_verdict(machine, &trouble).await {
+            // Running: `Stuck`, because it still cannot be read.
+            Ok(_) => Err(Trouble::Stuck(format!(
+                "the witness of {machine} could not be read: {trouble}"
+            ))),
+            Err(other) => Err(other),
+        },
+    }
+}
+
+/// What a failed wake or an unreadable witness of the source machine means: the table in "Results" of
+/// `docs/HANDOFF.md`. `trouble` says why the first call failed.
+///
+/// The state is read with `vx machine get` with the same 60 second limit as an operation. A machine that
+/// does not run is asked again until 60 seconds have passed, since it may still start: a machine that then
+/// runs is `Ok(true)`. `vx machine get` that keeps failing for 60 seconds is `Unclear`.
+async fn wake_verdict(machine: &str, trouble: &Trouble) -> Result<bool, Trouble> {
+    let deadline = Instant::now() + OPERATION_LIMIT;
+    loop {
+        match vx(&["machine", "get", machine, "--json"], OPERATION_LIMIT).await {
+            Ok(text) => {
+                let value = parse_json(&text);
+                if value.get("phase").and_then(Value::as_str) == Some("running") {
+                    // For the wake: Done, noted as slow. For the last witness: `Stuck`, because it still
+                    // cannot be read.
+                    return Ok(true);
+                }
+                if Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                return match machine_reason(&value) {
+                    Some(reason) if has_room_or_capacity(&reason) => Err(Trouble::Unclear(reason)),
+                    Some(reason) => Err(Trouble::Lost(reason)),
+                    None => Err(Trouble::Stuck(format!(
+                        "the machine does not run and gives no reason: {trouble}"
+                    ))),
+                };
+            }
+            Err(Trouble::Broken(error)) => return Err(Trouble::Broken(error)),
+            Err(other) => {
+                if Instant::now() >= deadline {
+                    return Err(Trouble::Unclear(format!(
+                        "vx machine get kept failing for {OPERATION_LIMIT:?}: {trouble}; then {other}"
+                    )));
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
     }
 }
 
