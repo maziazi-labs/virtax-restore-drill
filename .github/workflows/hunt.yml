@@ -165,7 +165,11 @@ jobs:
           fi
           mkdir -p results/spike
           for try in 1 2 3 4 5; do
-            node spike/hunt.ts replay capture capture plug | tee "results/spike/replay-$try.log"
+            set +e
+            node spike/hunt.ts replay capture capture plug 2>&1 | tee "results/spike/replay-$try.log"
+            code=${PIPESTATUS[0]}
+            set -e
+            echo "spike replay $try exited with $code"
           done
 
       - name: Logs of virtax
