@@ -20,6 +20,8 @@
 //! - `changing-waiting`: when present, `machine get` shows a reason that changes every call
 //! - `changing-ids`: when present, `machine get` shows a reason that changes only in IDs and numbers
 //! - `point-failed`: when present, `point wait` fails and `point get` shows `failed` with this text
+//! - `gap-waiting`: when present, `machine get` shows a reason, then none, then the same reason again
+//! - `lose-create-id`: when present, `machine create` makes the machine and then dies by a signal
 
 use std::env;
 use std::fs;
@@ -621,6 +623,11 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 "wanted": machine.wanted,
             });
             state.machines.push(machine);
+            if control(dir, "lose-create-id").is_some() {
+                // The machine exists, but `vx` dies before it prints the ID.
+                save(dir, state);
+                std::process::abort();
+            }
             println!("{answer}");
             Ok(0)
         }
@@ -864,6 +871,14 @@ fn shown_machine(state: &State, dir: &Path, id: &str) -> Result<Value, Failure> 
         Some(format!(
             "its point pnt_{n}0 failed: machine mch_{n}0 is gone"
         ))
+    } else if control(dir, "gap-waiting").is_some() {
+        // The same reason for 10 calls, then none for 35 calls, then the same reason again.
+        let n = next_count(dir, "gap-waiting-count");
+        if !(10..45).contains(&n) {
+            Some("the fork waits for a worker".to_owned())
+        } else {
+            None
+        }
     } else {
         control(dir, "waiting").or_else(|| machine.waiting.clone())
     };
@@ -876,14 +891,20 @@ fn shown_machine(state: &State, dir: &Path, id: &str) -> Result<Value, Failure> 
     Ok(answer)
 }
 
-/// The next word of a cycle kept in a counter file.
-fn next_of(dir: &Path, name: &str, cycle: &[&str]) -> Option<String> {
+/// The next number of a counter kept in a file, and the number before it.
+fn next_count(dir: &Path, name: &str) -> usize {
     let path = dir.join(name);
     let count = fs::read_to_string(&path)
         .ok()
         .and_then(|text| text.trim().parse::<usize>().ok())
         .unwrap_or(0);
     let _ = fs::write(&path, (count + 1).to_string());
+    count
+}
+
+/// The next word of a cycle kept in a counter file.
+fn next_of(dir: &Path, name: &str, cycle: &[&str]) -> Option<String> {
+    let count = next_count(dir, name);
     cycle
         .get(count % cycle.len())
         .map(|word| (*word).to_owned())

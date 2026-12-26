@@ -591,6 +591,7 @@ pub async fn with_fork<T>(
 ) -> anyhow::Result<T> {
     let mut copies: Vec<String> = Vec::new();
     let mut fork: Option<String> = None;
+    let fork_name = format!("{}-fork", options.prefix);
     let made = async {
         match point_ready(point).await? {
             Err(look) => Ok(Started::Not(look)),
@@ -610,19 +611,27 @@ pub async fn with_fork<T>(
     let started = match made {
         Ok(started) => started,
         Err(error) => {
-            remove_fork(fork.as_deref(), &copies).await;
+            remove_fork(fork.as_deref(), &fork_name, &copies).await;
             return Err(error);
         }
     };
     let answer = probe(started).await;
-    remove_fork(fork.as_deref(), &copies).await;
+    remove_fork(fork.as_deref(), &fork_name, &copies).await;
     Ok(answer)
 }
 
 /// Removes the fork and every disk copy that was made for it.
-async fn remove_fork(fork: Option<&str>, copies: &[String]) {
+///
+/// Also removes a machine named `fork_name`: `vx machine create` may have made the fork and then failed
+/// before printing its ID.
+async fn remove_fork(fork: Option<&str>, fork_name: &str, copies: &[String]) {
     if let Some(id) = fork {
         remove_machine(id).await;
+    }
+    if let Ok(machines) = list_named("machine", "machines").await {
+        for machine in machines.iter().filter(|item| item.name == fork_name) {
+            remove_machine(&machine.id).await;
+        }
     }
     for copy in copies {
         let _ = vx(&["disk", "remove", copy], OPERATION_LIMIT).await;
@@ -735,7 +744,7 @@ async fn start_fork(
         "--point".to_owned(),
         point.to_owned(),
         "--name".to_owned(),
-        fork_name.clone(),
+        fork_name,
         "--label".to_owned(),
         "drill=fork".to_owned(),
         "--net".to_owned(),

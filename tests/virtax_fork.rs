@@ -360,6 +360,31 @@ fn child_changing_reason() {
 }
 
 #[test]
+fn a_reason_that_goes_away_and_comes_back_is_not_stable() {
+    let bench = Bench::new();
+    run_child("child_gap_reason", &bench);
+}
+
+#[test]
+#[ignore = "runs inside a child process whose PATH starts with the fake vx"]
+fn child_gap_reason() {
+    let (point, network) = make_point(false);
+    control("stopped", "1");
+    control("gap-waiting", "1");
+    let began = Instant::now();
+    match fork_look(&point, &network, "drill-try-fork") {
+        Look::Dead(reason) => assert_eq!(reason, "the fork waits for a worker"),
+        other => panic!("expected Dead after the reason came back and stayed, got {other:?}"),
+    }
+    // The reason was last seen at about 45 s and must stay for 10 s more; without the reset it is 40 s.
+    assert!(
+        began.elapsed() >= Duration::from_secs(50),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
 fn a_room_reason_is_unclear() {
     let bench = Bench::new();
     run_child("child_room_reason", &bench);
@@ -667,6 +692,53 @@ fn child_cleanup_after_broken_wait() {
         let name = machine["name"].as_str().unwrap_or_default();
         assert!(!name.starts_with(prefix), "machine left behind: {name}");
     }
+    for disk in state["disks"].as_array().expect("disks") {
+        let name = disk["name"].as_str().unwrap_or_default();
+        assert!(!name.starts_with(prefix), "disk left behind: {name}");
+    }
+}
+
+#[test]
+fn the_fork_and_copies_are_gone_when_create_loses_its_id() {
+    let bench = Bench::new();
+    run_child("child_cleanup_after_lost_id", &bench);
+}
+
+#[test]
+#[ignore = "runs inside a child process whose PATH starts with the fake vx"]
+fn child_cleanup_after_lost_id() {
+    let (point, network) = make_point(true);
+    let prefix = "drill-try-fork-noid";
+    // `vx machine create` makes the fork and then dies before printing its ID.
+    control("lose-create-id", "1");
+    let options = ForkOptions {
+        prefix,
+        network: &network,
+        boot: None,
+    };
+    let answer = block_on(with_fork(point.as_str(), options, async |started| {
+        panic!("the probe must not run when create loses its id: {started:?}")
+    }));
+    let error = answer.expect_err("a lost id is an error");
+    assert!(error.to_string().contains("killed by a signal"), "{error}");
+    assert!(
+        calls()
+            .iter()
+            .any(|call| call.contains("--name drill-try-fork-noid-fork")),
+        "{:?}",
+        calls()
+    );
+    let state = state();
+    let machines: Vec<String> = state["machines"]
+        .as_array()
+        .expect("machines")
+        .iter()
+        .filter_map(|machine| machine["name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        !machines.iter().any(|name| name.starts_with(prefix)),
+        "machine left behind: {machines:?}"
+    );
     for disk in state["disks"].as_array().expect("disks") {
         let name = disk["name"].as_str().unwrap_or_default();
         assert!(!name.starts_with(prefix), "disk left behind: {name}");
