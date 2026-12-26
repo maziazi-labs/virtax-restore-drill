@@ -12,6 +12,7 @@ use drill::cluster::{Cluster, Look, Source, Trouble, Witness};
 use drill::hunt::{About, Limits, Mode, Report, hunt as search};
 use drill::ops::{Op, Rng, all, generate, shard};
 use drill::report;
+use drill::summary::summarize;
 use drill::trial::{Outcome, Trial, trial};
 use drill::virtax::{Virtax, connect};
 
@@ -73,6 +74,13 @@ struct Hunt {
     shrink_seconds: Option<u64>,
 }
 
+/// `drill summary DIRECTORY`
+#[derive(Args)]
+struct Summary {
+    /// The directory that holds sweep-1.json to sweep-10.json
+    directory: PathBuf,
+}
+
 /// `drill replay --disposable [--times 1] [--faults] OPERATION...`
 #[derive(Args)]
 struct Replay {
@@ -100,6 +108,13 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             Ok(USAGE)
         }
     }
+}
+
+/// Prints the summary and answers 0 only when no shard is missing and K1 and K2 are met.
+fn summary(directory: &Path) -> anyhow::Result<u8> {
+    let summary = summarize(directory)?;
+    print!("{summary}");
+    Ok(if summary.met() { 0 } else { NOT_MET })
 }
 
 /// Checks the command line, then runs the hunt and answers its exit code.
