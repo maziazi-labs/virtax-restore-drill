@@ -167,6 +167,7 @@ pub async fn hunt(
             (runner.save)(&runner.report)?;
             return Ok(runner.report);
         }
+        let want = signature_of(kind, &reason);
         let mut repeat = Repeat {
             count: Count {
                 sequence: sequence.clone(),
@@ -182,17 +183,20 @@ pub async fn hunt(
                 return Ok(runner.report);
             }
             let (_, stop) = runner
-                .run(&sequence, false, |report, ran| match ran.outcome {
-                    Outcome::Failed => {
+                .run(&sequence, false, |report, ran| {
+                    let same = ran
+                        .findings
+                        .iter()
+                        .any(|(kind, _, reason)| signature_of(*kind, reason) == want);
+                    if ran.outcome == Outcome::Failed && same {
                         repeat.count.failed += 1;
                         repeat.count.of += 1;
                         upsert_repeat(report, repeat.clone());
-                    }
-                    Outcome::Passed => {
+                    } else if ran.outcome == Outcome::Passed {
                         repeat.count.of += 1;
                         upsert_repeat(report, repeat.clone());
                     }
-                    Outcome::Refused | Outcome::Unclear => {}
+                    // A finding with another signature is unclear, not failed, and is not counted in `of`.
                 })
                 .await?;
             if let Some(ended) = stop {
@@ -285,7 +289,7 @@ struct Runner<'a, C: Cluster, F: FnMut(&Report) -> anyhow::Result<()>> {
     save: F,
     /// Consecutive trials in which the source machine could not be made.
     errors: usize,
-    /// Highest count of unremoved machines for which the health check already ran.
+    /// Count of unremoved machines already health-checked; goes back to 0 once they are gone.
     checked_leftover: usize,
 }
 
@@ -303,9 +307,7 @@ impl<C: Cluster, F: FnMut(&Report) -> anyhow::Result<()>> Runner<'_, C, F> {
             .iter()
             .any(|finding| matches!(finding.kind, Kind::Stuck | Kind::SourceLost));
         let new_leftover = done.leftover > self.checked_leftover;
-        if new_leftover {
-            self.checked_leftover = done.leftover;
-        }
+        self.checked_leftover = done.leftover;
         let mut stop = if done.leftover >= 3 {
             Some(Ended::Leftovers)
         } else if done.started {
@@ -337,6 +339,7 @@ impl<C: Cluster, F: FnMut(&Report) -> anyhow::Result<()>> Runner<'_, C, F> {
     /// Health check: `write capture` must pass. Another check for a machine already counted is not needed.
     async fn health(&mut self) -> anyhow::Result<Option<Ended>> {
         let check = trial(self.cluster, &[Op::Write, Op::Capture]).await?;
+        self.checked_leftover = check.leftover;
         (self.save)(&self.report)?;
         if check.leftover >= 3 {
             Ok(Some(Ended::Leftovers))

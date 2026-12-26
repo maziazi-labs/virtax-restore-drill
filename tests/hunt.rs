@@ -1,7 +1,7 @@
 //! The search on made-up clusters, against "The sweep", "Shrinking", "Limits and cleanup" and "Commands" of
 //! `docs/HANDOFF.md`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -365,6 +365,47 @@ fn a_health_check_is_not_repeated_for_a_machine_already_counted() {
     assert_eq!(cluster.starts(), 3, "one extra source for the health check");
 }
 
+#[test]
+fn a_repeat_counts_only_the_same_signature() {
+    // The main trial loses the source; all five repeat runs fail with a different signature.
+    let cluster = Planted::new(|trial, step, _| match (trial, step) {
+        (0, 0) => Step::Lost("gone".into()),
+        (2..=10, 0) if trial % 2 == 0 => Step::Stuck("no answer".into()),
+        _ => Step::Done,
+    });
+    let (report, _) = save_every_trial(&cluster, Mode::Sweep, vec![ops(&["capture"])], limits());
+    assert_eq!(report.ended, Ended::Done);
+    assert_eq!(report.groups.len(), 1);
+    assert_eq!(report.repeats.len(), 1);
+    assert_eq!(report.repeats[0].kind, Kind::SourceLost);
+    assert_eq!(
+        (report.repeats[0].count.failed, report.repeats[0].count.of),
+        (0, 0)
+    );
+}
+
+#[test]
+fn a_health_check_runs_again_after_a_leftover_is_cleaned_and_returns() {
+    // One machine is left behind on trial 0, cleaned during the health check, then another on trial 2.
+    let left = Planted::new(|_, _, _| Step::Done).leftovers();
+    left.replace(1);
+    let set_left = Rc::clone(&left);
+    let cluster = Planted::new(move |trial, _, _| {
+        set_left.replace(if trial % 2 == 0 { 0 } else { 1 });
+        Step::Done
+    })
+    .leftover_cell(left);
+    let (report, _) = save_every_trial(
+        &cluster,
+        Mode::Sweep,
+        vec![ops(&["capture"]), ops(&["write", "capture"])],
+        limits(),
+    );
+    assert_eq!(report.ended, Ended::Done);
+    assert_eq!(cluster.cleans(), 4, "two main trials and two health checks");
+    assert_eq!(cluster.starts(), 4);
+}
+
 type Rule = Box<dyn Fn(usize, usize, &[Op]) -> Step>;
 
 /// A `Cluster` whose operations follow a script and whose points can be made dead by the planted bug.
@@ -383,7 +424,7 @@ struct State {
     points: BTreeMap<String, Look>,
     last_point: Option<String>,
     next_point: usize,
-    leftover: usize,
+    leftover: Rc<Cell<usize>>,
     delay: Duration,
     dead_after_capture_plug: bool,
     rule: Rule,
@@ -402,7 +443,7 @@ impl Planted {
                 points: BTreeMap::new(),
                 last_point: None,
                 next_point: 0,
-                leftover: 0,
+                leftover: Rc::new(Cell::new(0)),
                 delay: Duration::ZERO,
                 dead_after_capture_plug: false,
                 rule: Box::new(rule),
@@ -415,14 +456,23 @@ impl Planted {
         self
     }
 
+    fn leftover_cell(self, leftover: Rc<Cell<usize>>) -> Self {
+        self.state.borrow_mut().leftover = leftover;
+        self
+    }
+
     fn delay(self, delay: Duration) -> Self {
         self.state.borrow_mut().delay = delay;
         self
     }
 
     fn leftover(self, count: usize) -> Self {
-        self.state.borrow_mut().leftover = count;
+        self.leftovers().replace(count);
         self
+    }
+
+    fn leftovers(&self) -> Rc<Cell<usize>> {
+        Rc::clone(&self.state.borrow().leftover)
     }
 
     fn starts(&self) -> usize {
@@ -457,7 +507,7 @@ impl Cluster for Planted {
     async fn clean(&self) -> anyhow::Result<usize> {
         let mut state = self.state.borrow_mut();
         state.cleans += 1;
-        Ok(state.leftover)
+        Ok(state.leftover.get())
     }
 
     async fn start(&self) -> Result<Self::Source, Trouble> {
