@@ -5,6 +5,7 @@ pub mod cluster;
 pub mod hunt;
 pub mod judge;
 pub mod ops;
+pub mod report;
 pub mod shrink;
 pub mod summary;
 pub mod trial;

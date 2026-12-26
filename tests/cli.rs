@@ -9,12 +9,10 @@ fn drill(args: &[&str]) -> Output {
 
 #[test]
 fn a_command_that_is_not_built_yet_never_looks_like_a_pass() {
-    for command in ["hunt", "check"] {
-        let output = drill(&[command]);
-        assert_eq!(output.status.code(), Some(2), "{command}");
-        let said = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(said, format!("drill: {command} is not built yet\n"));
-    }
+    let output = drill(&["check"]);
+    assert_eq!(output.status.code(), Some(2));
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(said, "drill: check is not built yet\n");
 }
 
 #[test]
@@ -45,16 +43,13 @@ fn a_panic_is_a_broken_tool_and_not_a_finding() {
 }
 
 #[cfg(unix)]
-mod replay {
+mod bench {
     use std::env;
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
     use std::process::{Command, Output, Stdio};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
-
-    use serde_json::Value;
 
     fn fake_vx() -> PathBuf {
         let exe = env::current_exe().expect("this test binary");
@@ -75,12 +70,12 @@ mod replay {
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-    struct Bench {
+    pub struct Bench {
         dir: PathBuf,
     }
 
     impl Bench {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let dir = env::temp_dir().join(format!(
                 "drill-cli-test-{}-{}",
                 std::process::id(),
@@ -93,24 +88,24 @@ mod replay {
             Self { dir }
         }
 
-        fn bin(&self) -> PathBuf {
+        pub fn bin(&self) -> PathBuf {
             self.dir.join("bin")
         }
 
-        fn state(&self) -> PathBuf {
+        pub fn state(&self) -> PathBuf {
             self.dir.join("state")
         }
 
-        fn work(&self) -> PathBuf {
+        pub fn work(&self) -> PathBuf {
             self.dir.join("work")
         }
 
-        fn control(&self, name: &str, text: &str) {
+        pub fn control(&self, name: &str, text: &str) {
             fs::create_dir_all(self.state()).expect("a state directory");
             fs::write(self.state().join(name), text).expect("a control file");
         }
 
-        fn calls(&self) -> Vec<String> {
+        pub fn calls(&self) -> Vec<String> {
             fs::read_to_string(self.state().join("calls"))
                 .unwrap_or_default()
                 .lines()
@@ -125,7 +120,7 @@ mod replay {
         }
     }
 
-    fn command(bench: &Bench, args: &[&str]) -> Command {
+    pub fn command(bench: &Bench, args: &[&str]) -> Command {
         let path = format!(
             "{}:{}",
             bench.bin().display(),
@@ -143,13 +138,23 @@ mod replay {
         command
     }
 
-    fn run(bench: &Bench, args: &[&str]) -> Output {
+    pub fn run(bench: &Bench, args: &[&str]) -> Output {
         command(bench, args).output().expect("drill ran")
     }
 
-    fn said(output: &Output) -> String {
+    pub fn said(output: &Output) -> String {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
+}
+
+#[cfg(unix)]
+mod replay {
+    use std::fs;
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+
+    use super::bench::{Bench, command, run, said};
 
     fn report(bench: &Bench) -> Vec<Value> {
         let text = fs::read_to_string(bench.work().join("results").join("replay.json"))
@@ -347,5 +352,203 @@ mod replay {
         assert_eq!(trials[0]["findings"], serde_json::json!([]));
         assert_eq!(trials[1]["outcome"], "failed");
         assert_eq!(trials[1]["findings"][0]["kind"], "dead-point");
+    }
+}
+
+#[cfg(unix)]
+mod hunt {
+    use std::fs;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+
+    use super::bench::{Bench, command, run, said};
+
+    fn report(bench: &Bench, name: &str) -> Value {
+        let text = fs::read_to_string(bench.work().join("results").join(name))
+            .unwrap_or_else(|error| panic!("results/{name}: {error}"));
+        serde_json::from_str(&text).expect("valid JSON")
+    }
+
+    fn names(bench: &Bench) -> Vec<String> {
+        let dir = bench.work().join("results");
+        if !dir.exists() {
+            return Vec::new();
+        }
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .expect("results")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn hunt_needs_disposable_and_valid_shards_before_anything() {
+        for args in [
+            vec!["hunt"],
+            vec!["hunt", "--up-to", "1"],
+            vec!["hunt", "--disposable", "--shard", "0/10"],
+            vec!["hunt", "--disposable", "--shard", "11/10"],
+            vec!["hunt", "--disposable", "--shard", "1/10", "--seed", "1"],
+            vec!["hunt", "--disposable", "--shard", "1/0"],
+            vec!["hunt", "--disposable", "--shard", "x/y"],
+            vec!["hunt", "--disposable", "--seed", "0"],
+        ] {
+            let bench = Bench::new();
+            let output = run(&bench, &args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {}", said(&output));
+            assert!(bench.calls().is_empty(), "{args:?}: {:?}", bench.calls());
+            assert!(!bench.work().join("results").exists(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn hunt_exits_0_and_writes_a_sweep_report_with_a_summary() {
+        let bench = Bench::new();
+        // Shard 5 of 10 of the one-operation sequences is the single sequence `hibernate`.
+        let output = run(
+            &bench,
+            &["hunt", "--disposable", "--up-to", "1", "--shard", "5/10"],
+        );
+        let stderr = said(&output);
+        assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+        let stdout = String::from_utf8(output.stdout).expect("utf8");
+        for outcome in ["failed", "passed", "refused", "unclear"] {
+            assert!(stdout.contains(&format!("| `{outcome}` |")), "{stdout}");
+        }
+        assert!(stdout.contains("did not fail in one try"), "{stdout}");
+        assert!(!stdout.to_lowercase().contains("safe"), "{stdout}");
+        let report = report(&bench, "sweep-5.json");
+        assert_eq!(report["about"]["mode"], "sweep");
+        assert_eq!(report["about"]["run"], "5/10");
+        assert_eq!(report["about"]["planned"], 1);
+        assert_eq!(report["ended"], "done");
+        assert_eq!(report["results"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            report["results"][0]["sequence"],
+            serde_json::json!(["hibernate"])
+        );
+        assert_eq!(report["results"][0]["outcome"], "passed");
+        assert_eq!(names(&bench), vec!["sweep-5.json".to_owned()]);
+    }
+
+    #[test]
+    fn hunt_seed_writes_a_seed_report_and_exits_0_when_done() {
+        let bench = Bench::new();
+        // One second of searching: the first trial runs, then the seed's time is over and it ends in `done`.
+        let output = run(
+            &bench,
+            &[
+                "hunt",
+                "--disposable",
+                "--seed",
+                "3",
+                "--length",
+                "1",
+                "--seconds",
+                "1",
+                "--shrink-seconds",
+                "0",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "stderr: {}", said(&output));
+        let report = report(&bench, "seed-3.json");
+        assert_eq!(report["about"]["mode"], "seed");
+        assert_eq!(report["about"]["run"], "3");
+        assert_eq!(report["about"]["planned"], 0);
+        assert_eq!(report["ended"], "done");
+        assert_eq!(report["results"].as_array().map(Vec::len), Some(1));
+        assert_eq!(report["results"][0]["outcome"], "passed");
+        assert_eq!(names(&bench), vec!["seed-3.json".to_owned()]);
+    }
+
+    #[test]
+    fn hunt_exits_1_when_the_search_stopped_before_the_end() {
+        let bench = Bench::new();
+        let output = run(
+            &bench,
+            &["hunt", "--disposable", "--up-to", "1", "--seconds", "0"],
+        );
+        assert_eq!(output.status.code(), Some(1), "stderr: {}", said(&output));
+        let stdout = String::from_utf8(output.stdout).expect("utf8");
+        assert!(stdout.contains("Ended: `time`"), "{stdout}");
+        let report = report(&bench, "sweep-1.json");
+        assert_eq!(report["ended"], "time");
+        assert_eq!(report["results"].as_array().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn the_report_is_valid_json_with_every_finished_trial_after_a_kill() {
+        let bench = Bench::new();
+        // A seed of length 1 always has a capture, so every trial is one capture and one fork.
+        let mut child = command(
+            &bench,
+            &[
+                "hunt",
+                "--disposable",
+                "--seed",
+                "1",
+                "--length",
+                "1",
+                "--seconds",
+                "600",
+                "--shrink-seconds",
+                "0",
+            ],
+        )
+        .spawn()
+        .expect("drill started");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let path = bench.work().join("results").join("seed-1.json");
+            if let Ok(text) = fs::read_to_string(&path)
+                && let Ok(report) = serde_json::from_str::<Value>(&text)
+                && report["results"]
+                    .as_array()
+                    .is_some_and(|trials| !trials.is_empty())
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "results/seed-1.json never held a finished trial"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        child.kill().expect("the process was killed");
+        let output = child.wait_with_output().expect("drill stopped");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let saved: Vec<usize> = stderr
+            .lines()
+            .filter_map(|line| line.split_once("report: "))
+            .filter_map(|(_, rest)| rest.split_whitespace().next())
+            .map(|count| count.parse::<usize>().expect("a saved trial count"))
+            .collect();
+        assert!(!saved.is_empty(), "no save was logged:\n{stderr}");
+        let last_saved = *saved.last().expect("a save");
+        let report = report(&bench, "seed-1.json");
+        let trials = report["results"].as_array().expect("results");
+        assert!(
+            trials.len() == last_saved || trials.len() == last_saved + 1,
+            "{} trials on disk, last save said {last_saved}",
+            trials.len()
+        );
+        assert!(
+            trials.iter().all(|trial| trial["outcome"] == "passed"),
+            "{trials:?}"
+        );
+        assert_eq!(
+            names(&bench),
+            vec!["seed-1.json".to_owned()],
+            "no temporary file left behind"
+        );
     }
 }
