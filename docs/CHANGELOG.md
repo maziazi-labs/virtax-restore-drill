@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.2.0...v0.3.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** add up the shards and judge the sweep ([#52](https://github.com/maziazi-labs/virtax-restore-drill/issues/52)) ([3396335](https://github.com/maziazi-labs/virtax-restore-drill/commit/33963351ca83799caac25e03c3f86118bb9cded8))
+* **core:** search every sequence and group what fails ([#50](https://github.com/maziazi-labs/virtax-restore-drill/issues/50)) ([c160e1c](https://github.com/maziazi-labs/virtax-restore-drill/commit/c160e1c0b046118741bacd3c72e3585c422d7ba9))
+* **core:** shrink a failure and confirm it ([#48](https://github.com/maziazi-labs/virtax-restore-drill/issues/48)) ([c3c76b4](https://github.com/maziazi-labs/virtax-restore-drill/commit/c3c76b4f677c6da9a65cea07d06997ebead42c8c)), refs [#12](https://github.com/maziazi-labs/virtax-restore-drill/issues/12)
+
 ## [0.2.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.1.0...v0.2.0) (2026-12-26)
 
 
