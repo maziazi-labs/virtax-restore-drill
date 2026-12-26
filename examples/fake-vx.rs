@@ -15,6 +15,11 @@
 //! - `die-on-plug`: text that stops the machine, as `calledOff`, when the next disk is plugged
 //! - `drop-caches-fails`: when present, `drop_caches` inside a machine exits 1
 //! - `abort-wake`: when present, `machine wake` dies by a signal
+//! - `abort`: text that makes a call die by a signal (or `*` for every call)
+//! - `stopped`: when present, `machine get` shows the machine as stopped
+//! - `changing-waiting`: when present, `machine get` shows a reason that changes every call
+//! - `changing-ids`: when present, `machine get` shows a reason that changes only in IDs and numbers
+//! - `point-failed`: when present, `point wait` fails and `point get` shows `failed` with this text
 
 use std::env;
 use std::fs;
@@ -366,6 +371,12 @@ fn main() -> ExitCode {
     if hangs(&dir, &line) {
         hang(&dir);
     }
+    if let Some(pattern) = control(&dir, "abort")
+        && (pattern == "*" || line.contains(&pattern))
+    {
+        // Killed by a signal, so `vx` itself broke and not the cluster.
+        std::process::abort();
+    }
     let json = args
         .iter()
         .take_while(|word| word.as_str() != "--")
@@ -544,6 +555,17 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 return Err(Failure::missing("no such disk"));
             }
             let name = words.value("name").unwrap_or("").to_owned();
+            let blocks: Vec<NamedRef> = words
+                .values("block")
+                .into_iter()
+                .filter_map(|block| {
+                    let (name, disk) = block.split_once('=')?;
+                    Some(NamedRef {
+                        name: name.to_owned(),
+                        disk: disk.to_owned(),
+                    })
+                })
+                .collect();
             let (proof, memory, proof_exists, memory_exists, other_disks) =
                 match words.value("point") {
                     Some(point_id) => {
@@ -553,10 +575,14 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                             .find(|found| found.id == point_id)
                             .cloned()
                             .ok_or_else(|| Failure::missing("no such point"))?;
+                        // A disk named by `--block` replaces the disk of the point with that name.
                         let other: Vec<NamedRef> = found
                             .disks
                             .iter()
-                            .filter(|disk| disk.name != "boot")
+                            .filter(|disk| {
+                                disk.name != "boot"
+                                    && !blocks.iter().any(|block| block.name == disk.name)
+                            })
                             .cloned()
                             .collect();
                         (
@@ -574,14 +600,7 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 disk: boot.to_owned(),
             }];
             disks.extend(other_disks);
-            for block in words.values("block") {
-                if let Some((disk_name, disk)) = block.split_once('=') {
-                    disks.push(NamedRef {
-                        name: disk_name.to_owned(),
-                        disk: disk.to_owned(),
-                    });
-                }
-            }
+            disks.extend(blocks);
             let machine = Machine {
                 id: fresh(state, "mch"),
                 name,
@@ -714,6 +733,9 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
         ("point", "wait") => {
             let id = words.at(2).unwrap_or("");
             let point = find_point(state, dir, id)?;
+            if let Some(failed) = control(dir, "point-failed") {
+                return Err(Failure::conflict(failed));
+            }
             if let Some(failed) = &point.failed {
                 return Err(Failure::conflict(failed.clone()));
             }
@@ -729,7 +751,9 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 "ready": point.ready,
                 "disks": point.disks.iter().map(|disk| json!({ "name": disk.name, "disk": disk.disk })).collect::<Vec<_>>(),
             });
-            if let Some(failed) = &point.failed {
+            if let Some(failed) = control(dir, "point-failed") {
+                answer["failed"] = json!(failed);
+            } else if let Some(failed) = &point.failed {
                 answer["failed"] = json!(failed);
             }
             println!("{answer}");
@@ -823,19 +847,46 @@ fn shown_machine(state: &State, dir: &Path, id: &str) -> Result<Value, Failure> 
         .iter()
         .find(|machine| machine.id == id)
         .ok_or_else(|| Failure::missing("no such machine"))?;
+    let phase = match control(dir, "stopped") {
+        Some(_) => "stopped".to_owned(),
+        None => machine.phase.clone(),
+    };
     let mut answer = json!({
         "id": machine.id,
         "name": machine.name,
-        "phase": machine.phase,
+        "phase": phase,
         "wanted": machine.wanted,
     });
-    if let Some(waiting) = control(dir, "waiting").or_else(|| machine.waiting.clone()) {
+    let waiting = if control(dir, "changing-waiting").is_some() {
+        Some(next_of(dir, "changing-waiting-count", &["alpha", "beta"]).unwrap_or_default())
+    } else if control(dir, "changing-ids").is_some() {
+        let n = next_of(dir, "changing-ids-count", &["1", "2", "3"]).unwrap_or_default();
+        Some(format!(
+            "its point pnt_{n}0 failed: machine mch_{n}0 is gone"
+        ))
+    } else {
+        control(dir, "waiting").or_else(|| machine.waiting.clone())
+    };
+    if let Some(waiting) = waiting {
         answer["waiting"] = json!(waiting);
     }
     if let Some(why) = control(dir, "called-off").or_else(|| machine.called_off.clone()) {
         answer["calledOff"] = json!({ "doing": "start", "why": why });
     }
     Ok(answer)
+}
+
+/// The next word of a cycle kept in a counter file.
+fn next_of(dir: &Path, name: &str, cycle: &[&str]) -> Option<String> {
+    let path = dir.join(name);
+    let count = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| text.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let _ = fs::write(&path, (count + 1).to_string());
+    cycle
+        .get(count % cycle.len())
+        .map(|word| (*word).to_owned())
 }
 
 fn exec(state: &mut State, dir: &Path, words: &Words) -> Result<u8, Failure> {
