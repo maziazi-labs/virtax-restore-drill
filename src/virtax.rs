@@ -591,27 +591,51 @@ pub async fn with_fork<T>(
 ) -> anyhow::Result<T> {
     let mut copies: Vec<String> = Vec::new();
     let mut fork: Option<String> = None;
-    let started = match point_ready(point).await? {
-        Err(look) => Started::Not(look),
-        Ok(()) => match start_fork(point, &options, &mut copies).await? {
-            Err(look) => Started::Not(look),
-            Ok(id) => {
-                fork = Some(id.clone());
-                match wait_fork(&id).await? {
-                    Ok(()) => Started::Runs(id),
-                    Err(look) => Started::Not(look),
+    let fork_name = format!("{}-fork", options.prefix);
+    let made = async {
+        match point_ready(point).await? {
+            Err(look) => Ok(Started::Not(look)),
+            Ok(()) => match start_fork(point, &options, &mut copies).await? {
+                Err(look) => Ok(Started::Not(look)),
+                Ok(id) => {
+                    fork = Some(id.clone());
+                    match wait_fork(&id).await? {
+                        Ok(()) => Ok(Started::Runs(id)),
+                        Err(look) => Ok(Started::Not(look)),
+                    }
                 }
-            }
-        },
+            },
+        }
+    }
+    .await;
+    let started = match made {
+        Ok(started) => started,
+        Err(error) => {
+            remove_fork(fork.as_deref(), &fork_name, &copies).await;
+            return Err(error);
+        }
     };
     let answer = probe(started).await;
+    remove_fork(fork.as_deref(), &fork_name, &copies).await;
+    Ok(answer)
+}
+
+/// Removes the fork and every disk copy that was made for it.
+///
+/// Also removes a machine named `fork_name`: `vx machine create` may have made the fork and then failed
+/// before printing its ID.
+async fn remove_fork(fork: Option<&str>, fork_name: &str, copies: &[String]) {
     if let Some(id) = fork {
-        remove_machine(&id).await;
+        remove_machine(id).await;
     }
-    for copy in &copies {
+    if let Ok(machines) = list_named("machine", "machines").await {
+        for machine in machines.iter().filter(|item| item.name == fork_name) {
+            remove_machine(&machine.id).await;
+        }
+    }
+    for copy in copies {
         let _ = vx(&["disk", "remove", copy], OPERATION_LIMIT).await;
     }
-    Ok(answer)
 }
 
 /// Waits for a point to be ready or failed, up to 120 seconds.
@@ -720,19 +744,19 @@ async fn start_fork(
         "--point".to_owned(),
         point.to_owned(),
         "--name".to_owned(),
-        fork_name.clone(),
+        fork_name,
         "--label".to_owned(),
         "drill=fork".to_owned(),
         "--net".to_owned(),
         format!("eth0={}", options.network),
         "--egress".to_owned(),
         "eth0=none".to_owned(),
-        "--json".to_owned(),
     ];
     for (name, copy) in &blocks {
         args.push("--block".to_owned());
         args.push(format!("{name}={copy}"));
     }
+    args.push("--json".to_owned());
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let text = match vx(&words, MAKE_LIMIT).await {
         Ok(text) => text,
@@ -780,6 +804,10 @@ async fn wait_fork(fork: &str) -> anyhow::Result<Result<(), Look>> {
                     if began.elapsed() >= FORK_WAIT && reason_since.elapsed() >= REASON_STABLE {
                         return Ok(Err(Look::Dead(why.clone())));
                     }
+                } else {
+                    // A reason that went away is not a reason that stayed.
+                    reason_words = None;
+                    reason_since = Instant::now();
                 }
                 if began.elapsed() >= FORK_LIMIT {
                     return Ok(Err(match reason {
