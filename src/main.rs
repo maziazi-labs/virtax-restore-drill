@@ -1,7 +1,7 @@
 //! The command line of the drill: `docs/HANDOFF.md`, "Commands".
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -9,6 +9,7 @@ use clap::{Args, Parser, Subcommand};
 
 use drill::cluster::{Cluster, Look, Source, Trouble, Witness};
 use drill::ops::Op;
+use drill::summary::summarize;
 use drill::trial::{Outcome, Trial, trial};
 use drill::virtax::{Virtax, connect};
 
@@ -18,6 +19,8 @@ const BROKEN: u8 = 70;
 const USAGE: u8 = 2;
 /// A finding in at least one try.
 const FINDING: u8 = 1;
+/// K1 or K2 was not met, or a shard is missing.
+const NOT_MET: u8 = 1;
 /// No finding, but at least one try was refused or unclear.
 const UNJUDGED: u8 = 3;
 
@@ -35,8 +38,17 @@ enum Command {
     Hunt,
     /// Run one sequence of operations
     Replay(Replay),
+    /// Add up the ten reports of a sweep and judge K1 and the sweep half of K2
+    Summary(Summary),
     /// Check one point of your own (not built yet)
     Check,
+}
+
+/// `drill summary DIRECTORY`
+#[derive(Args)]
+struct Summary {
+    /// The directory that holds sweep-1.json to sweep-10.json
+    directory: PathBuf,
 }
 
 /// `drill replay --disposable [--times 1] [--faults] OPERATION...`
@@ -63,11 +75,19 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             Ok(USAGE)
         }
         Command::Replay(args) => replay(args),
+        Command::Summary(args) => summary(&args.directory),
         Command::Check => {
             eprintln!("drill: check is not built yet");
             Ok(USAGE)
         }
     }
+}
+
+/// Prints the summary and answers 0 only when no shard is missing and K1 and K2 are met.
+fn summary(directory: &Path) -> anyhow::Result<u8> {
+    let summary = summarize(directory)?;
+    print!("{summary}");
+    Ok(if summary.met() { 0 } else { NOT_MET })
 }
 
 /// Checks the command line, then runs the sequence `times` times and answers the exit code.

@@ -6,6 +6,7 @@ pub mod hunt;
 pub mod judge;
 pub mod ops;
 pub mod shrink;
+pub mod summary;
 pub mod trial;
 pub mod virtax;
 pub mod vx;
