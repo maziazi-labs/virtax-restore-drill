@@ -5,3 +5,4 @@ pub mod cluster;
 pub mod judge;
 pub mod ops;
 pub mod trial;
+pub mod vx;
