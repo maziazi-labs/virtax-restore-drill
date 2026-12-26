@@ -422,6 +422,7 @@ impl Source for VirtaxSource {
         let began = Instant::now();
         match vx(&["machine", "wake", &self.id, "--wait"], OPERATION_LIMIT).await {
             Ok(_) => Ok(began.elapsed() > SLOW_WAKE),
+            Err(Trouble::Broken(error)) => Err(Trouble::Broken(error)),
             Err(trouble) => wake_verdict(&self.id, &trouble).await,
         }
     }
@@ -442,6 +443,8 @@ impl Source for VirtaxSource {
 async fn source_witness(machine: &str) -> Result<Witness, Trouble> {
     match read_witness(machine).await {
         Ok(witness) => Ok(witness),
+        // No capacity, no answer from the API, or dropping the caches failed: the trial does not count.
+        Err(trouble @ Trouble::Unclear(_)) => Err(trouble),
         Err(Trouble::Broken(error)) => Err(Trouble::Broken(error)),
         Err(trouble) => match wake_verdict(machine, &trouble).await {
             // Running: `Stuck`, because it still cannot be read.

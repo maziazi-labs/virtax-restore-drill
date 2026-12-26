@@ -402,6 +402,24 @@ fn child_read_get_fails() {
     }
 }
 
+#[test]
+fn a_failed_drop_of_caches_on_a_running_machine_is_unclear() {
+    let bench = Bench::new();
+    run_child("child_read_drop_caches_fails", &bench);
+}
+
+#[test]
+#[ignore = "runs inside a child process whose PATH starts with the fake vx"]
+fn child_read_drop_caches_fails() {
+    let cluster = block_on(connect()).expect("connect");
+    let mut source = block_on(cluster.start()).expect("start");
+    fs::write(state_dir().join("drop-caches-fails"), "1").expect("a drop-caches-fails file");
+    match block_on(source.read()) {
+        Err(Trouble::Unclear(reason)) => assert!(reason.contains("dropping caches"), "{reason}"),
+        other => panic!("expected Unclear when drop_caches fails, got {other:?}"),
+    }
+}
+
 // --- A source machine that dies after `plug` gives `Lost` ---
 
 #[test]

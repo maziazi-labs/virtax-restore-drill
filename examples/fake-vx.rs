@@ -13,6 +13,7 @@
 //! - `waiting`: text that `machine get` shows as `waiting`
 //! - `called-off`: text that `machine get` shows as `calledOff.why`
 //! - `die-on-plug`: text that stops the machine, as `calledOff`, when the next disk is plugged
+//! - `drop-caches-fails`: when present, `drop_caches` inside a machine exits 1
 
 use std::env;
 use std::fs;
@@ -861,14 +862,14 @@ fn exec(state: &mut State, dir: &Path, words: &Words) -> Result<u8, Failure> {
         .and_then(|rest| rest.strip_suffix(" ); echo \"drill-exit:$?\""))
         .unwrap_or(&script)
         .to_owned();
-    let (code, output) = speak(machine, &command);
+    let (code, output) = speak(dir, machine, &command);
     print!("{output}");
     println!("drill-exit:{code}");
     Ok(u8::try_from(code.rem_euclid(256)).unwrap_or(255))
 }
 
 /// Runs the small shell programs the drill sends into a machine.
-fn speak(machine: &mut Machine, command: &str) -> (i32, String) {
+fn speak(dir: &Path, machine: &mut Machine, command: &str) -> (i32, String) {
     let mut output = String::new();
     let mut code = 0;
     for part in command.split("&&") {
@@ -876,7 +877,7 @@ fn speak(machine: &mut Machine, command: &str) -> (i32, String) {
         if part.is_empty() {
             continue;
         }
-        let (part_code, part_output) = speak_part(machine, part);
+        let (part_code, part_output) = speak_part(dir, machine, part);
         output.push_str(&part_output);
         code = part_code;
         if code != 0 {
@@ -886,7 +887,7 @@ fn speak(machine: &mut Machine, command: &str) -> (i32, String) {
     (code, output)
 }
 
-fn speak_part(machine: &mut Machine, part: &str) -> (i32, String) {
+fn speak_part(dir: &Path, machine: &mut Machine, part: &str) -> (i32, String) {
     // `if [ -e PATH ]; then CAT; fi`
     if let Some(rest) = part.strip_prefix("if [ -e ") {
         let Some((path, then)) = rest.split_once(" ]; then ") else {
@@ -899,11 +900,17 @@ fn speak_part(machine: &mut Machine, part: &str) -> (i32, String) {
             .trim_end_matches(';')
             .trim();
         if exists(machine, path) {
-            return speak_part(machine, body);
+            return speak_part(dir, machine, body);
         }
         return (0, String::new());
     }
-    if part.starts_with("mkdir") || part.starts_with("sync") || part.contains("drop_caches") {
+    if part.contains("drop_caches") {
+        if control(dir, "drop-caches-fails").is_some() {
+            return (1, String::new());
+        }
+        return (0, String::new());
+    }
+    if part.starts_with("mkdir") || part.starts_with("sync") {
         return (0, String::new());
     }
     if let Some(number) = appended_to(part, "/proof") {
