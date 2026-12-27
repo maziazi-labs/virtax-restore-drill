@@ -114,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.list) }}
+        target: ${{ fromJSON(inputs.list || '["capture capture plug"]') }}
     env:
       VIRTAX_VERSION: ${{ inputs.version }}
       TIMES: ${{ inputs.times }}
