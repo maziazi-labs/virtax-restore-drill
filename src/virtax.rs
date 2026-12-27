@@ -1,6 +1,8 @@
 //! The real virtax cluster, through the `vx` command.
 //! "Limits and cleanup", "Rules for a finding" and the signatures of `docs/HANDOFF.md` say how it must behave.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::env;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -56,6 +58,9 @@ pub struct Virtax {
     image: String,
     network: String,
     isolated: String,
+    /// Machines that `clean` could not remove: a machine the storage server refuses costs a minute on every
+    /// try, so it is left until it is gone from the list.
+    unremoved: RefCell<HashSet<String>>,
 }
 
 /// One source machine, with the prefix of the names of its disks and points.
@@ -115,6 +120,7 @@ pub async fn connect() -> anyhow::Result<Virtax> {
             image,
             network,
             isolated,
+            unremoved: RefCell::new(HashSet::new()),
         }),
         Err(trouble) => {
             // Do not leave half a base behind.
@@ -289,7 +295,7 @@ impl Cluster for Virtax {
 
     /// Removes what trials left behind. Only names beginning with `drill-try-` are touched.
     async fn clean(&self) -> anyhow::Result<usize> {
-        remove_all(TRY_PREFIX).await
+        remove_all_remembering(TRY_PREFIX, Some(&self.unremoved)).await
     }
 
     /// Makes a source machine with its extra disk, writes 0, then waits 5 seconds because of virtax#2008.
@@ -872,26 +878,50 @@ fn already_gone(trouble: &Trouble) -> bool {
 /// Removes everything whose name begins with `prefix`, in the order machines, points, disks, networks.
 /// Answers how many machines could not be removed. Something that is already gone counts as removed.
 async fn remove_all(prefix: &str) -> anyhow::Result<usize> {
+    remove_all_remembering(prefix, None).await
+}
+
+/// The same as [`remove_all`], but with `unremoved`: a machine that could not be removed counts as a leftover
+/// on every call and is not tried again until it is gone from the list.
+async fn remove_all_remembering(
+    prefix: &str,
+    unremoved: Option<&RefCell<HashSet<String>>>,
+) -> anyhow::Result<usize> {
     let mut left = 0;
-    for machine in list_named("machine", "machines")
-        .await?
-        .iter()
-        .filter(|item| item.name.starts_with(prefix))
-    {
+    let machines = list_named("machine", "machines").await?;
+    if let Some(known) = unremoved {
+        let listed: HashSet<&str> = machines.iter().map(|machine| machine.id.as_str()).collect();
+        known.borrow_mut().retain(|id| listed.contains(id.as_str()));
+    }
+    for machine in machines.iter().filter(|item| item.name.starts_with(prefix)) {
+        if unremoved.is_some_and(|known| known.borrow().contains(&machine.id)) {
+            left += 1;
+            continue;
+        }
         let _ = vx(
             &["machine", "stop", &machine.id, "--force", "--wait"],
             OPERATION_LIMIT,
         )
         .await;
-        match vx(
+        let removed = match vx(
             &["machine", "remove", &machine.id, "--disks", "all"],
             OPERATION_LIMIT,
         )
         .await
         {
-            Ok(_) => {}
-            Err(trouble) if already_gone(&trouble) => {}
-            Err(_) => left += 1,
+            Ok(_) => true,
+            Err(trouble) if already_gone(&trouble) => true,
+            Err(_) => false,
+        };
+        if removed {
+            if let Some(known) = unremoved {
+                known.borrow_mut().remove(&machine.id);
+            }
+        } else {
+            left += 1;
+            if let Some(known) = unremoved {
+                known.borrow_mut().insert(machine.id.clone());
+            }
         }
     }
     for point in list_named("point", "points")

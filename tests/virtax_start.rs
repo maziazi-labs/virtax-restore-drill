@@ -495,6 +495,56 @@ fn child_already_gone() {
     block_on(cluster.close()).expect("close");
 }
 
+// --- Acceptance: a machine that cannot be removed is not tried again on every clean ---
+
+#[test]
+fn a_machine_that_cannot_be_removed_is_not_tried_again_on_every_clean() {
+    let bench = Bench::new();
+    run_child("child_unremovable", &bench);
+}
+
+#[test]
+#[ignore = "runs inside a child process whose PATH starts with the fake vx"]
+fn child_unremovable() {
+    let cluster = block_on(connect()).expect("connect");
+    let _source = block_on(cluster.start()).expect("a source machine");
+    fs::write(state_dir().join("unremovable"), "drill-try-").expect("an unremovable file");
+
+    let first = block_on(cluster.clean()).expect("clean");
+    assert_eq!(first, 1, "the machine that cannot be removed is a leftover");
+    let removes = count_calls("machine remove");
+    let stops = count_calls("machine stop");
+    assert_eq!(removes, 1, "the first clean tried to remove it once");
+
+    let second = block_on(cluster.clean()).expect("clean");
+    assert_eq!(second, 1, "it is still a leftover");
+    assert_eq!(
+        count_calls("machine remove"),
+        removes,
+        "the second clean did not try to remove it again"
+    );
+    assert_eq!(
+        count_calls("machine stop"),
+        stops,
+        "the second clean did not stop it again"
+    );
+
+    // Once it is gone from the list, it is not a leftover any more.
+    fs::remove_file(state_dir().join("unremovable")).expect("remove the control");
+    let id = vx_json(&["machine", "list", "--json"])["machines"][0]["id"]
+        .as_str()
+        .expect("the machine id")
+        .to_owned();
+    let output = Command::new("vx")
+        .args(["machine", "remove", &id, "--disks", "all"])
+        .output()
+        .expect("the fake vx");
+    assert!(output.status.success());
+    assert_eq!(block_on(cluster.clean()).expect("clean"), 0);
+
+    block_on(cluster.close()).expect("close");
+}
+
 // --- Acceptance: a refused write is tried three times, one that ran out of time once ---
 
 #[test]
