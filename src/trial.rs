@@ -112,7 +112,10 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
             }
             Op::Capture => match source.capture().await {
                 Ok(point) => {
-                    captures.push((step, point, completed.clone(), asked.clone()));
+                    // A point may hold writes asked later in the sequence, because virtax answers before
+                    // the capture is taken, so `asked` is read after the sequence. Only the numbers
+                    // completed before this request have to be in the point.
+                    captures.push((step, point, completed.clone()));
                     Ok(())
                 }
                 Err(trouble) => Err(trouble),
@@ -182,7 +185,7 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
         }
     }
 
-    for (step, point, done, tried) in captures {
+    for (step, point, done) in captures {
         let look = cluster.look(&point).await?;
         let state = match &look {
             Look::Runs(_) => "runs".to_string(),
@@ -195,7 +198,7 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
         if let Look::Unclear(reason) = &look {
             result.unclear.push(reason.clone());
         }
-        if let Some(finding) = judge(&look, &done, &tried, step) {
+        if let Some(finding) = judge(&look, &done, &asked, step) {
             result.findings.push(finding);
         }
     }

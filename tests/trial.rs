@@ -208,6 +208,27 @@ fn points_are_judged_with_the_writes_before_their_capture() {
 }
 
 #[test]
+fn a_point_may_hold_a_write_asked_later_in_the_sequence() {
+    let cluster = MadeUp::new().point(
+        0,
+        drill::cluster::Look::Runs(Witness {
+            memory: vec![0, 1],
+            disk: vec![0, 1],
+        }),
+    );
+    let result = run(&cluster, &[Op::Capture, Op::Write]).expect("trial succeeded");
+    assert_eq!(result.outcome, Outcome::Passed);
+    assert!(result.findings.is_empty());
+    assert_eq!(
+        result.points,
+        [PointSeen {
+            step: 0,
+            state: "runs".into()
+        }]
+    );
+}
+
+#[test]
 fn dead_and_stuck_looks_become_findings() {
     let cluster = MadeUp::new()
         .point(0, drill::cluster::Look::Dead("mch_abc has 5 of 4".into()))
