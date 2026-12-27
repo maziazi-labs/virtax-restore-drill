@@ -1,14 +1,17 @@
 //! The command line of the drill: `docs/HANDOFF.md`, "Commands".
 
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 
 use drill::cluster::{Cluster, Look, Source, Trouble, Witness};
-use drill::ops::Op;
+use drill::hunt::{About, Limits, Mode, Report, hunt as search};
+use drill::ops::{Op, Rng, all, generate, shard};
+use drill::report;
 use drill::summary::summarize;
 use drill::trial::{Outcome, Trial, trial};
 use drill::virtax::{Virtax, connect};
@@ -34,14 +37,41 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Search for sequences that break a restore (not built yet)
-    Hunt,
+    /// Search for sequences that break a restore
+    Hunt(Hunt),
     /// Run one sequence of operations
     Replay(Replay),
     /// Add up the ten reports of a sweep and judge K1 and the sweep half of K2
     Summary(Summary),
     /// Check one point of your own (not built yet)
     Check,
+}
+
+/// `drill hunt --disposable [--up-to 4] [--shard K/N] [--seconds 3600] [--shrink-seconds 2400]`
+/// `drill hunt --disposable --seed N [--length 8] [--seconds 1680] [--shrink-seconds 2400]`
+#[derive(Args)]
+struct Hunt {
+    /// The cluster may be thrown away: hunt makes and deletes machines
+    #[arg(long)]
+    disposable: bool,
+    /// The longest sequence of a sweep, in operations
+    #[arg(long)]
+    up_to: Option<usize>,
+    /// The part of the sweep that this run does, as K/N
+    #[arg(long)]
+    shard: Option<String>,
+    /// Run random sequences of this seed instead of the sweep
+    #[arg(long)]
+    seed: Option<u32>,
+    /// Operations in a random sequence of a seed
+    #[arg(long)]
+    length: Option<usize>,
+    /// Seconds to search before shrinking starts
+    #[arg(long)]
+    seconds: Option<u64>,
+    /// Seconds allowed for shrinking after the search
+    #[arg(long)]
+    shrink_seconds: Option<u64>,
 }
 
 /// `drill summary DIRECTORY`
@@ -70,10 +100,7 @@ struct Replay {
 
 fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
-        Command::Hunt => {
-            eprintln!("drill: hunt is not built yet");
-            Ok(USAGE)
-        }
+        Command::Hunt(args) => hunt(args),
         Command::Replay(args) => replay(args),
         Command::Summary(args) => summary(&args.directory),
         Command::Check => {
@@ -88,6 +115,138 @@ fn summary(directory: &Path) -> anyhow::Result<u8> {
     let summary = summarize(directory)?;
     print!("{summary}");
     Ok(if summary.met() { 0 } else { NOT_MET })
+}
+
+/// Checks the command line, then runs the hunt and answers its exit code.
+fn hunt(args: Hunt) -> anyhow::Result<u8> {
+    if !args.disposable {
+        eprintln!("drill: hunt needs --disposable");
+        return Ok(USAGE);
+    }
+    if args.shard.is_some() && args.seed.is_some() {
+        eprintln!("drill: --shard cannot be used with --seed");
+        return Ok(USAGE);
+    }
+    let shard_range = match &args.shard {
+        Some(text) => match parse_shard(text) {
+            Ok(shard) => Some(shard),
+            Err(message) => {
+                eprintln!("drill: {message}");
+                return Ok(USAGE);
+            }
+        },
+        None => None,
+    };
+    let seed = match args.seed {
+        Some(0) => {
+            eprintln!("drill: --seed must be at least 1");
+            return Ok(USAGE);
+        }
+        other => other,
+    };
+    let length = args.length.unwrap_or(8);
+    if seed.is_some() && length == 0 {
+        eprintln!("drill: --length must be at least 1");
+        return Ok(USAGE);
+    }
+    let up_to = args.up_to.unwrap_or(4);
+    if seed.is_none() && up_to == 0 {
+        eprintln!("drill: --up-to must be at least 1");
+        return Ok(USAGE);
+    }
+    let seconds = args
+        .seconds
+        .unwrap_or(if seed.is_some() { 1680 } else { 3600 });
+    let shrink_seconds = args.shrink_seconds.unwrap_or(2400);
+    let virtax = env::var("VIRTAX_VERSION").unwrap_or_else(|_| "unknown".to_owned());
+    let (about, sequences): (About, Box<dyn Iterator<Item = Vec<Op>>>) = match seed {
+        Some(seed) => {
+            let mut random = Rng::new(seed);
+            let sequences = std::iter::from_fn(move || Some(generate(&mut random, length)));
+            (
+                About {
+                    mode: Mode::Seed,
+                    virtax,
+                    run: seed.to_string(),
+                    planned: 0,
+                },
+                Box::new(sequences),
+            )
+        }
+        None => {
+            let (k, n) = shard_range.unwrap_or((1, 1));
+            let sequences = shard(all(up_to), k, n);
+            let planned = sequences.len();
+            (
+                About {
+                    mode: Mode::Sweep,
+                    virtax,
+                    run: format!("{k}/{n}"),
+                    planned,
+                },
+                Box::new(sequences.into_iter()),
+            )
+        }
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(run_hunt(
+        about,
+        sequences,
+        Limits {
+            search: Duration::from_secs(seconds),
+            shrink: Duration::from_secs(shrink_seconds),
+        },
+    ))
+}
+
+/// Parses `K/N` of the sweep: both positive and `K <= N`.
+fn parse_shard(text: &str) -> Result<(usize, usize), String> {
+    let Some((k, n)) = text.split_once('/') else {
+        return Err(format!("--shard must be K/N with 1 <= K <= N: {text}"));
+    };
+    let (Ok(k), Ok(n)) = (k.parse::<usize>(), n.parse::<usize>()) else {
+        return Err(format!("--shard must be K/N with 1 <= K <= N: {text}"));
+    };
+    if n == 0 || k == 0 || k > n {
+        return Err(format!("--shard must be K/N with 1 <= K <= N: {text}"));
+    }
+    Ok((k, n))
+}
+
+/// Connects, runs the hunt, writes the report after every trial, prints a summary and closes the cluster.
+async fn run_hunt(
+    about: About,
+    sequences: impl Iterator<Item = Vec<Op>>,
+    limits: Limits,
+) -> anyhow::Result<u8> {
+    let began = Instant::now();
+    let inner = connect().await?;
+    let cluster = Logged { inner, began };
+    cluster.note("connect: done");
+    // A report of an earlier run must not look like the report of this one when it stops before the first trial.
+    // It is removed only after the connection works, so a failed connection does not lose the earlier report.
+    report::remove(&about);
+    let save = |report: &Report| -> anyhow::Result<()> {
+        let path = report::write(report)?;
+        note(
+            began,
+            &format!(
+                "report: {} trials, ended {:?}, saved {}",
+                report.results.len(),
+                report.ended,
+                path.display()
+            ),
+        );
+        Ok(())
+    };
+    let outcome = search(&cluster, about, sequences, limits, save).await;
+    let closed = cluster.close().await;
+    let report = outcome?;
+    closed?;
+    report::print_summary(&report);
+    Ok(report::exit_code(report.ended))
 }
 
 /// Checks the command line, then runs the sequence `times` times and answers the exit code.
