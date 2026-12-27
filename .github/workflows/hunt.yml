@@ -1,7 +1,10 @@
 # Runs real virtax on a GitHub-hosted runner (nested KVM), one fresh single-node cluster per job.
 # mode=probe asks the open questions and writes results/samples/. mode=replay builds `drill` once,
-# then runs `drill replay` on every entry of `list`, one fresh cluster per entry. The spike search stays
-# available as mode=spike, with seeds 1 to 4 as before. `list` is a JSON list that becomes the matrix.
+# then runs `drill replay` on every entry of `list`, one fresh cluster per entry. mode=sweep builds
+# `drill` once and runs `drill hunt --shard K/10` on every entry of `list` (1 to 10 by default); its
+# job `summary` downloads every report and runs `drill summary`. mode=seeds runs `drill hunt --seed N`
+# on every entry of `list` (1 to 4 by default). The spike search stays available as mode=spike, with
+# seeds 1 to 4 as before. `list` is a JSON list that becomes the matrix.
 name: hunt
 
 on:
@@ -15,9 +18,11 @@ on:
           - probe
           - replay
           - spike
+          - sweep
+          - seeds
       list:
-        description: A JSON list that becomes the matrix
-        default: '["probe"]'
+        description: A JSON list that becomes the matrix (sweep defaults to 1 to 10, seeds to 1 to 4, probe to ["probe"])
+        default: ""
       times:
         description: How many times each entry of list runs
         default: "1"
@@ -25,10 +30,10 @@ on:
         description: virtax release
         default: 0.1.20
       seconds:
-        description: How long each seed searches, before shrinking (mode spike)
+        description: How long each seed searches, before shrinking (mode spike and seeds)
         default: "480"
       length:
-        description: Operations in a sequence (mode spike)
+        description: Operations in a sequence (mode spike and seeds)
         default: "8"
 
 permissions:
@@ -41,7 +46,7 @@ defaults:
 
 jobs:
   build:
-    if: inputs.mode == 'replay'
+    if: inputs.mode == 'replay' || inputs.mode == 'sweep' || inputs.mode == 'seeds'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -69,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.list) }}
+        target: ${{ fromJSON(inputs.list || '["probe"]') }}
     env:
       VIRTAX_VERSION: ${{ inputs.version }}
       TIMES: ${{ inputs.times }}
@@ -109,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.list) }}
+        target: ${{ fromJSON(inputs.list || '["capture capture plug"]') }}
     env:
       VIRTAX_VERSION: ${{ inputs.version }}
       TIMES: ${{ inputs.times }}
@@ -225,3 +230,125 @@ jobs:
           name: hunt-${{ matrix.seed }}
           path: results/
           if-no-files-found: ignore
+
+  sweep:
+    if: inputs.mode == 'sweep'
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.list || '[1,2,3,4,5,6,7,8,9,10]') }}
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: drill
+          path: bin
+
+      - name: Install virtax
+        timeout-minutes: 8
+        run: |
+          chmod +x bin/drill
+          scripts/virtax-up.sh
+
+      - name: Sweep
+        timeout-minutes: 105
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          mkdir -p results
+          ./bin/drill hunt --disposable --shard "$SHARD/10" | tee "results/sweep-$SHARD.log"
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      # results/ only: .virtax/ holds the cluster's keys.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sweep-${{ matrix.shard }}
+          path: results/
+          if-no-files-found: ignore
+
+  seeds:
+    if: inputs.mode == 'seeds'
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(inputs.list || '[1,2,3,4]') }}
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+      SECONDS_TO_SEARCH: ${{ inputs.seconds }}
+      LENGTH: ${{ inputs.length }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: drill
+          path: bin
+
+      - name: Install virtax
+        timeout-minutes: 8
+        run: |
+          chmod +x bin/drill
+          scripts/virtax-up.sh
+
+      - name: Search
+        timeout-minutes: 105
+        env:
+          SEED: ${{ matrix.seed }}
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          mkdir -p results
+          ./bin/drill hunt --disposable --seed "$SEED" --length "$LENGTH" --seconds "$SECONDS_TO_SEARCH" | tee "results/seed-$SEED.log"
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      # results/ only: .virtax/ holds the cluster's keys.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: seed-${{ matrix.seed }}
+          path: results/
+          if-no-files-found: ignore
+
+  summary:
+    if: always() && inputs.mode == 'sweep'
+    needs: [build, sweep]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: drill
+          path: bin
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sweep-*
+          path: results
+          merge-multiple: true
+
+      - name: Add up the shards
+        run: |
+          chmod +x bin/drill
+          ./bin/drill summary results/
