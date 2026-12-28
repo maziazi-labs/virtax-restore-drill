@@ -32,11 +32,13 @@ mkdir -p "${OUT:-results}"
 out=$(cd "${OUT:-results}" && pwd)
 work=$(mktemp -d)
 tag=lost-write-$$
-net='' isolated='' image='' machine=''
+net='' isolated='' image='' boot='' machine='' point=''
 trap tidy EXIT
 
 tidy() {
     [ -z "$machine" ] || drop_machine "$machine"
+    [ -z "$point" ] || vx point remove "$point" >/dev/null 2>&1 || true
+    [ -z "$boot" ] || vx disk remove "$boot" >/dev/null 2>&1 || true
     [ -z "$image" ] || vx disk remove "$image" >/dev/null 2>&1 || true
     for network in $net $isolated; do vx network remove "$network" >/dev/null 2>&1 || true; done
     rm -rf "${work:?}"
@@ -156,6 +158,7 @@ for arm in kill control; do
         round=$work/$arm-$n
         mkdir "$round"
         during=no
+        point=''
         say "$arm $n/$TRIES"
         boot=$(vx disk copy "$image" --name "$tag-$arm-$n" --json | id)
         ready disk "$boot"
@@ -184,8 +187,6 @@ for arm in kill control; do
             vx disk remove "$boot" >/dev/null 2>&1 || true
             continue
         fi
-        point=''
-        said=$round/capture.err
         if [ "$arm" = kill ]; then
             sudo -n systemctl kill -s KILL virtax-storage
         fi
@@ -206,12 +207,16 @@ for arm in kill control; do
                 try_fork fork "$point" "$round"
                 cp "$round/fork.json" "$round/result.json"
             fi
+        fi
+        if [ -n "$point" ]; then
             vx point remove "$point" >/dev/null 2>&1 || say "left behind: point $point"
+            point=''
         fi
         record "$n" "$arm" "$during"
         drop_machine "$machine"
         machine=''
         vx disk remove "$boot" >/dev/null 2>&1 || true
+        boot=''
     done
 done
 
