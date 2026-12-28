@@ -15,6 +15,8 @@
 
 Total: 780. Never run: 0. Missing shards: none.
 
+Both runs show `failure` on GitHub: every hunt ended with `leftovers` — `clean()` could not remove three machines — and exits with 1. In the first run shard 8's report stopped at 43 of its 78 trials, and its `summary` job failed with 35 sequences in no report; the rerun took shard 8 to all 78 trials, and its `summary` job failed because that run carried shard 8 alone. `drill summary` on the ten reports above exits 0: K1: met, K2 (sweep): met.
+
 ## Confirmed on a new runner
 
 A finding from one runner may come from that runner; it counts after it came back on another one. The main sequence of every group — the shortest sequence of the group, or the first one found — was run 5 times on a new GitHub-hosted runner in [hunt 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938) with `-f mode=replay -f times=5`. Pattern B (`plug capture unplug hibernate`) was run with them; pattern C (`capture plug hibernate`) is the main sequence of the `stuck` group.
@@ -30,7 +32,7 @@ A finding from one runner may come from that runner; it counts after it came bac
 | `capture plug hibernate` | `stuck` | 5 | 5 | no | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872190) | [#2051](https://github.com/boxd-sh/virtax/issues/2051) |
 | `plug capture unplug hibernate` | `source-lost` | 4 | 4 | unknown | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872175) | [#2051](https://github.com/boxd-sh/virtax/issues/2051) |
 
-The virtax issue is the one that names the same cause: [#2058](https://github.com/boxd-sh/virtax/issues/2058) is a point taken with devices other than its machine's, and [#2051](https://github.com/boxd-sh/virtax/issues/2051) is a hibernation with a change of devices still under way.
+The virtax issue is the one that names the same cause: [#2058](https://github.com/boxd-sh/virtax/issues/2058) is a point taken with devices other than its machine's, and [#2051](https://github.com/boxd-sh/virtax/issues/2051) is a hibernation with a change of devices still under way. Both issues are closed upstream, fixed in 0.1.21 and 0.1.22; the runs here are on 0.1.20, which has neither fix.
 
 ### What did not repeat
 
