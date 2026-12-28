@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # One command on an empty server: build drill, install virtax, and show #2058 in three replays.
+# Installs virtax on THIS host: use a disposable server, virtax has no uninstall.
 #
 #   scripts/demo.sh
 #
