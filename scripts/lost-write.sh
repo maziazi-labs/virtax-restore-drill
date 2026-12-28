@@ -177,7 +177,7 @@ for arm in kill control; do
             inside "$machine" rm -f /dd-check
             checked=1
         fi
-        before=$(source_last) || { verdict UNCLEAR "the writer did not start" >"$round/result.json"; record "$n" "$arm" "$during"; drop_machine "$machine"; machine=''; vx disk remove "$boot" >/dev/null 2>&1 || true; continue; }
+        before=$(source_last) || { verdict UNCLEAR "the writer did not start" >"$round/result.json"; record "$n" "$arm" "$during"; drop_machine "$machine"; machine=''; vx disk remove "$boot" >/dev/null 2>&1 || true; boot=''; continue; }
         sleep "$SETTLE"
         running=$(source_last) || running=0
         if [ "$running" -le "$before" ]; then
@@ -186,6 +186,7 @@ for arm in kill control; do
             drop_machine "$machine"
             machine=''
             vx disk remove "$boot" >/dev/null 2>&1 || true
+            boot=''
             continue
         fi
         if [ "$arm" = kill ]; then
