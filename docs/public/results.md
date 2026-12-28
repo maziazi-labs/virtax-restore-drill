@@ -1,0 +1,40 @@
+# Results
+
+`drill` ran every valid sequence of up to four operations on virtax 0.1.20, then ran the main sequence of every group again on a new runner.
+
+## The sweep
+
+[hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262) ran the ten shards of the sweep; shard 8 ran again in [hunt 52173097138](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52173097138) after [#56](https://github.com/maziazi-labs/virtax-restore-drill/issues/56). The ten `sweep-K.json` reports add up to:
+
+| Outcome | Sequences |
+| --- | ---: |
+| `passed` | 713 |
+| `failed` | 58 |
+| `refused` | 9 |
+| `unclear` | 0 |
+
+Total: 780. Never run: 0. Missing shards: none.
+
+## Confirmed on a new runner
+
+A finding from one runner may come from that runner; it counts after it came back on another one. The main sequence of every group — the shortest sequence of the group, or the first one found — was run 5 times on a new GitHub-hosted runner in [hunt 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938) with `-f mode=replay -f times=5`. Pattern B (`plug capture unplug hibernate`) was run with them; pattern C (`capture plug hibernate`) is the main sequence of the `stuck` group.
+
+`failed` and `judged` are from each job's `replay.json`; `judged` counts the tries that failed with the group's kind or passed. `minimal` is the sweep's verdict on that sequence: `yes` when it failed at least 3 of 5 and every shorter sequence failed 0 of 5, `no` when a shorter sequence failed, and `unknown` when the sweep did not shrink it.
+
+| Sequence | Kind | Failed | Judged | Minimal | Run | virtax issue |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| `plug capture capture unplug` | `dead-point` | 5 | 5 | unknown | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872198) | [#2058](https://github.com/boxd-sh/virtax/issues/2058) |
+| `capture capture plug` | `dead-point` | 5 | 5 | yes | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872293) | [#2058](https://github.com/boxd-sh/virtax/issues/2058) |
+| `pause plug unplug hibernate` | `source-lost` | 3 | 5 | no | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872184) | [#2051](https://github.com/boxd-sh/virtax/issues/2051) |
+| `capture plug capture` | `stuck` | 5 | 5 | unknown | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872266) | [#2058](https://github.com/boxd-sh/virtax/issues/2058) |
+| `capture plug hibernate` | `stuck` | 5 | 5 | no | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872190) | [#2051](https://github.com/boxd-sh/virtax/issues/2051) |
+| `plug capture unplug hibernate` | `source-lost` | 4 | 4 | unknown | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872175) | [#2051](https://github.com/boxd-sh/virtax/issues/2051) |
+
+The virtax issue is the one that names the same cause: [#2058](https://github.com/boxd-sh/virtax/issues/2058) is a point taken with devices other than its machine's, and [#2051](https://github.com/boxd-sh/virtax/issues/2051) is a hibernation with a change of devices still under way.
+
+### What did not repeat
+
+Every group's finding came back on the new runner: each main sequence failed in the same way at least 3 of 5 tries. Two things did not repeat:
+
+- 2 of the 5 tries of `pause plug unplug hibernate` passed.
+- 1 of the 5 tries of `plug capture unplug hibernate` (pattern B) failed as `dead-point` at step 1, `the state has 5 devices where the machine has 6`; the other 4 failed as `source-lost` at step 3, which is the kind the row counts.
