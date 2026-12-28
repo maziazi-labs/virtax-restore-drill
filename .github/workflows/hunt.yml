@@ -4,6 +4,7 @@
 # `drill` once and runs `drill hunt --shard K/10` on every entry of `list` (1 to 10 by default); its
 # job `summary` downloads every report and runs `drill summary`. mode=seeds runs `drill hunt --seed N`
 # on every entry of `list` (1 to 4 by default). `list` is a JSON list that becomes the matrix.
+# mode=demo runs scripts/demo.sh on an empty runner: it builds `drill` before it installs virtax.
 name: hunt
 
 on:
@@ -18,6 +19,7 @@ on:
           - replay
           - sweep
           - seeds
+          - demo
       list:
         description: A JSON list that becomes the matrix (sweep defaults to 1 to 10, seeds to 1 to 4, probe to ["probe"])
         default: ""
@@ -64,6 +66,33 @@ jobs:
           name: drill
           path: target/release/drill
           if-no-files-found: error
+
+  demo:
+    if: inputs.mode == 'demo'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Demo
+        timeout-minutes: 10
+        run: scripts/demo.sh
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      # results/ only: .virtax/ holds the cluster's keys.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: demo
+          path: results/
+          if-no-files-found: ignore
 
   probe:
     if: inputs.mode == 'probe'
