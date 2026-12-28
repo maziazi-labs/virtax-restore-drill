@@ -49,7 +49,7 @@ It is not a backup, it does not repair virtax, and it does not promise a new bug
 
 ## What is known
 
-The prototype in `spike/` finished 137 trials on virtax 0.1.20 in
+The first search finished 137 trials on virtax 0.1.20 in
 [run 51720140152](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152). Trials made while shrinking
 are included, so they are not independent.
 
@@ -71,9 +71,9 @@ are included, so they are not independent.
   with such a sequence a `hibernate` hung and `unplug` was refused. The 3 trials with `unplug hibernate` and no save before it did
   not lose the source machine; one of them hung later, on pattern C. The pattern was put into words after seeing the data, so it
   needs a new test.
-- **Pattern C, `capture plug hibernate`:** 3 of 3 trials hung. The prototype had no rule for this.
+- **Pattern C, `capture plug hibernate`:** 3 of 3 trials hung. The first search had no rule for this.
 - **[#2008](https://github.com/boxd-sh/virtax/issues/2008):** a capture right after a machine starts can be refused.
-- **Seed 3 hung for 24 minutes.** The prototype stops `vx` with `SIGTERM` and waits for its exit. The likely cause is a `vx`
+- **Seed 3 hung for 24 minutes.** The first search stops `vx` with `SIGTERM` and waits for its exit. The likely cause is a `vx`
   that does not exit, so its time limit never applied.
 
 ## Architecture
@@ -93,8 +93,7 @@ main.rs ─┬─ hunt.rs ─┬─ ops.rs       every valid sequence, or random
 ```
 
 - Rust, as in virtax itself, with the crates that virtax uses: `clap`, `anyhow`, `thiserror`, and later `tokio`, `futures-util`,
-  `serde` and `serde_json`. One package with a library and the binary `drill`. The shell scripts prepare servers. The prototype in
-  `spike/` is TypeScript and goes away in v0.3.0.
+  `serde` and `serde_json`. One package with a library and the binary `drill`. The shell scripts prepare servers.
 - `tokio` runs on one thread (`current_thread`), so no future needs `Send`. Forks start together with `futures_util::future::join_all`.
 - Only `virtax.rs` and `vx.rs` know virtax. They call the `vx` command with `--json`, not the SDK: `vx` is what has shown #2058,
   and another path could change the timing.
@@ -134,11 +133,11 @@ pub async fn read_witness(machine: &str) -> Result<Witness, Trouble>;
 
 // ops.rs
 pub enum Op { Write, Capture, Plug, Unplug, Hibernate, Pause }          // "write", "capture", ... on the command line and in JSON
-pub struct Rng(u32);                                                    // mulberry32, the same numbers as rng() of the spike
+pub struct Rng(u32);                                                    // mulberry32, fixed numbers
 pub fn valid(sequence: &[Op]) -> bool;                                  // not empty, and the rule for plug and unplug
 pub fn all(up_to: usize) -> Vec<Vec<Op>>;                               // shortest first, Fisher-Yates per length with seed 1
 pub fn shard(sequences: Vec<Vec<Op>>, k: usize, n: usize) -> Vec<Vec<Op>>; // i % n == k - 1
-pub fn generate(random: &mut Rng, length: usize) -> Vec<Op>;            // always has a capture, as in the spike
+pub fn generate(random: &mut Rng, length: usize) -> Vec<Op>;            // always has a capture
 pub fn shorter(sequence: &[Op]) -> Vec<Vec<Op>>;                        // valid, different, and one step shorter
 
 // judge.rs
@@ -423,8 +422,7 @@ A green `replay` job is not a passed gate: exit 0 and 1 both make it green. Read
 
 | If | Then |
 | --- | --- |
-| G1 fails, and the spike shows `dead-point` at least 3 times in the same job | Compare the times of the operations in both logs, then fix `virtax.rs` |
-| G1 fails, and so does the spike | Run `scripts/dead-point.sh at-once`. If that fails too, check whether the release or the runner changed before writing code |
+| G1 fails | Run `scripts/dead-point.sh at-once`. If that fails too, check whether the release or the runner changed before writing code |
 | `tmpfs` is refused in a machine | Use `/dev/shm`. If there is none, R2 checks only the disk, and fault mode is dropped |
 | `sync /proof` is not supported | Write with `dd`, `oflag=append conv=notrunc,fsync` |
 | `drop_caches` is refused | R2 checks only memory, K7 does not apply, and the README says so |

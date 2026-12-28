@@ -8,7 +8,6 @@ Rules for AI coding agents in this repository. [HANDOFF.md](HANDOFF.md) says wha
 - One issue is one session and one pull request. Read the issue, then the sections of HANDOFF.md that it names.
 - The issue is the source of truth. Stay inside its write scope. If the issue, HANDOFF.md and reality disagree, say so
   and stop. Do not pick a side silently.
-- Behavior that neither of them mentions follows `spike/`, while that folder exists.
 - Check the version of a crate in `Cargo.lock` before you use its API. A new crate needs a reason in the issue.
 
 ## Rules that protect the result
@@ -47,5 +46,5 @@ Rules for AI coding agents in this repository. [HANDOFF.md](HANDOFF.md) says wha
 - Keep feature (feat), bug-fix (fix) and refactor changes in separate PRs when possible.
 - Never add the `ready-to-merge` label yourself. Only the reviewer does.
 
-Write Rust. Do not add JavaScript; the prototype in `spike/` is TypeScript until it is removed.
+Write Rust. Do not add JavaScript.
 Write code, comments, commits and tracked documents in English.
