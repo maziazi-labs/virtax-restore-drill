@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.2.0...v0.3.0) (2026-12-28)
+
+
+### Features
+
+* **cli:** add up the shards and judge the sweep ([#52](https://github.com/maziazi-labs/virtax-restore-drill/issues/52)) ([3396335](https://github.com/maziazi-labs/virtax-restore-drill/commit/33963351ca83799caac25e03c3f86118bb9cded8))
+* **cli:** run a hunt and keep its report ([#51](https://github.com/maziazi-labs/virtax-restore-drill/issues/51)) ([27b25dd](https://github.com/maziazi-labs/virtax-restore-drill/commit/27b25dd8f1ddf132b7cf3acaefa7d6bc886f3d3f))
+* **core:** search every sequence and group what fails ([#50](https://github.com/maziazi-labs/virtax-restore-drill/issues/50)) ([c160e1c](https://github.com/maziazi-labs/virtax-restore-drill/commit/c160e1c0b046118741bacd3c72e3585c422d7ba9))
+* **core:** shrink a failure and confirm it ([#48](https://github.com/maziazi-labs/virtax-restore-drill/issues/48)) ([c3c76b4](https://github.com/maziazi-labs/virtax-restore-drill/commit/c3c76b4f677c6da9a65cea07d06997ebead42c8c)), refs [#12](https://github.com/maziazi-labs/virtax-restore-drill/issues/12)
+
+
+### Bug Fixes
+
+* **core:** judge a capture with the writes asked later ([#55](https://github.com/maziazi-labs/virtax-restore-drill/issues/55)) ([4db81fc](https://github.com/maziazi-labs/virtax-restore-drill/commit/4db81fc88025d012c05e4a47ba5a969a007575e7)), refs [#54](https://github.com/maziazi-labs/virtax-restore-drill/issues/54)
+* **virtax:** do not retry a machine that cannot be removed on every clean ([#57](https://github.com/maziazi-labs/virtax-restore-drill/issues/57)) ([557b967](https://github.com/maziazi-labs/virtax-restore-drill/commit/557b9676993d87dbbb3cf88620b4deff47a2d882))
+
 ## [0.2.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.1.0...v0.2.0) (2026-12-26)
 
 
