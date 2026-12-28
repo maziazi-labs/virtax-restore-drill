@@ -95,7 +95,7 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
     };
     result.started = true;
 
-    // The source machine was made with 0 written; every write in the sequence gets a larger number, like the spike.
+    // The source machine was made with 0 written; every write in the sequence gets a larger number.
     let mut next = 1u64;
     let mut completed = vec![0];
     let mut asked = vec![0];

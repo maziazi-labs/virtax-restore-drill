@@ -85,7 +85,7 @@ pub fn judge(look: &Look, completed: &[u64], asked: &[u64], step: usize) -> Opti
 }
 
 /// The identity of a finding: its kind and reason, without IDs and numbers, so that two failures that differ only in
-/// those compare equal. The same as `signature` in `spike/search.ts`.
+/// those compare equal.
 pub fn signature(finding: &Finding) -> String {
     let reason = replace_numbers(&replace_ids(&finding.reason));
     format!("{}: {reason}", finding.kind.as_str())

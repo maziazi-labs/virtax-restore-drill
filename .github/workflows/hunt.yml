@@ -3,8 +3,7 @@
 # then runs `drill replay` on every entry of `list`, one fresh cluster per entry. mode=sweep builds
 # `drill` once and runs `drill hunt --shard K/10` on every entry of `list` (1 to 10 by default); its
 # job `summary` downloads every report and runs `drill summary`. mode=seeds runs `drill hunt --seed N`
-# on every entry of `list` (1 to 4 by default). The spike search stays available as mode=spike, with
-# seeds 1 to 4 as before. `list` is a JSON list that becomes the matrix.
+# on every entry of `list` (1 to 4 by default). `list` is a JSON list that becomes the matrix.
 name: hunt
 
 on:
@@ -17,7 +16,6 @@ on:
         options:
           - probe
           - replay
-          - spike
           - sweep
           - seeds
       list:
@@ -30,10 +28,10 @@ on:
         description: virtax release
         default: 0.1.20
       seconds:
-        description: How long each seed searches, before shrinking (mode spike and seeds)
+        description: How long each seed searches, before shrinking (mode seeds)
         default: "480"
       length:
-        description: Operations in a sequence (mode spike and seeds)
+        description: Operations in a sequence (mode seeds)
         default: "8"
 
 permissions:
@@ -128,10 +126,6 @@ jobs:
           name: drill
           path: bin
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-
       - name: Install virtax
         timeout-minutes: 8
         run: |
@@ -157,26 +151,6 @@ jobs:
             exit "$code"
           fi
 
-      - name: Compare with the spike when dead-point is rare
-        if: steps.replay.outcome == 'success' && matrix.target == 'capture capture plug' && inputs.times == '5'
-        timeout-minutes: 16
-        run: |
-          source .virtax/env
-          echo "::add-mask::$VIRTAX_API_KEY"
-          count=$(jq '[.[] | .findings[] | select(.kind == "dead-point")] | length' results/replay.json)
-          echo "dead-point findings: $count"
-          if [ "$count" -ge 3 ]; then
-            exit 0
-          fi
-          mkdir -p results/spike
-          for try in 1 2 3 4 5; do
-            set +e
-            node spike/hunt.ts replay capture capture plug 2>&1 | tee "results/spike/replay-$try.log"
-            code=${PIPESTATUS[0]}
-            set -e
-            echo "spike replay $try exited with $code"
-          done
-
       - name: Logs of virtax
         if: failure()
         run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
@@ -186,48 +160,6 @@ jobs:
         if: always()
         with:
           name: replay-${{ strategy.job-index }}
-          path: results/
-          if-no-files-found: ignore
-
-  spike:
-    if: inputs.mode == 'spike'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        seed: [1, 2, 3, 4]
-    env:
-      VIRTAX_VERSION: ${{ inputs.version }}
-      SECONDS_TO_SEARCH: ${{ inputs.seconds }}
-      LENGTH: ${{ inputs.length }}
-      SEED: ${{ matrix.seed }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Install virtax
-        timeout-minutes: 8
-        run: scripts/virtax-up.sh
-
-      - name: Search
-        timeout-minutes: 24
-        run: |
-          source .virtax/env
-          echo "::add-mask::$VIRTAX_API_KEY"
-          mkdir -p results
-          node spike/hunt.ts search --seed "$SEED" --seconds "$SECONDS_TO_SEARCH" --length "$LENGTH" | tee "results/hunt-$SEED.log"
-
-      - name: Logs of virtax
-        if: failure()
-        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
-
-      # results/ only: .virtax/ holds the cluster's keys.
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: hunt-${{ matrix.seed }}
           path: results/
           if-no-files-found: ignore
 

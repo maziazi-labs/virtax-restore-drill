@@ -379,7 +379,7 @@ fn said<T>(result: &Result<T, Trouble>, when_ok: impl FnOnce(&T) -> String) -> S
     }
 }
 
-/// Logs every call of the cluster, so a run can be compared with the spike.
+/// Logs every call of the cluster.
 struct Logged {
     inner: Virtax,
     began: Instant,
