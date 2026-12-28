@@ -22,6 +22,7 @@
 //! - `point-failed`: when present, `point wait` fails and `point get` shows `failed` with this text
 //! - `gap-waiting`: when present, `machine get` shows a reason, then none, then the same reason again
 //! - `lose-create-id`: when present, `machine create` makes the machine and then dies by a signal
+//! - `unremovable`: text; a machine whose name contains it refuses `machine remove`
 
 use std::env;
 use std::fs;
@@ -661,6 +662,13 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
         ("machine", "remove") => {
             let id = words.at(2).unwrap_or("");
             let machine = find_machine(state, dir, id)?.clone();
+            if let Some(text) = control(dir, "unremovable")
+                && machine.name.contains(&text)
+            {
+                return Err(Failure::conflict(
+                    "the machine's disks are not let go yet: disk layer lyr_x is not whole in the pool",
+                ));
+            }
             if words.value("disks") == Some("all") {
                 let attached: Vec<String> =
                     machine.disks.iter().map(|disk| disk.disk.clone()).collect();
