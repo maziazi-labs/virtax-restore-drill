@@ -379,7 +379,8 @@ built only when the script has really lost a write.
   `busybox:1.37`, then runs five tries with the kill and five without. The writer writes n into block n of `/blocks` with
   `printf '%s\n' "$n" | dd of=/blocks bs=4096 seek=$((n - 1)) conv=notrunc,fsync` — one 4 KiB block every 10 ms,
   about 100 blocks/s (400 KiB/s) — and notes n in `/witness/value` on tmpfs only after `fsync` succeeded. The kill
-  comes 5 s after the writer starts, and the capture follows at once. Each fork reads m from its memory, drops caches,
+  comes 5 s after the writer starts, and the capture follows at once; a kill try counts only when the capture finished while
+  `virtax-storage` was down. Each fork reads m from its memory, drops caches,
   and checks blocks 1 to m on its disk.
 - **Decision:** if a fork's memory says m and a number from 1 to m is missing on its disk, put the command and the rate
   that worked above, then build `replay --faults` (K3). If no write is lost, say so in the README and close v0.5.0.

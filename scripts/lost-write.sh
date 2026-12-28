@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Decides whether #2017 (a `ready` point that lost writes) reproduces with one worker.
-# The writer writes n into block n of /blocks, fsyncs, and only then notes n in memory (/witness/value).
-# Half the tries kill virtax-storage 5 s after the writer starts and capture during the outage;
-# the other half do not. A fork reads m from its memory, drops caches, and checks blocks 1..m on its disk.
+# Each try starts a fresh source machine whose writer writes n into block n of /blocks, fsyncs, and only
+# then notes n in memory (/witness/value). Five tries kill virtax-storage 5 s after the writer starts and
+# capture during the outage; five do not. A fork reads m from its memory, drops caches, and checks
+# blocks 1..m on its disk.
 #
 #   source .virtax/env
 #   scripts/lost-write.sh
@@ -12,7 +13,7 @@ set -euo pipefail
 
 TRIES=${TRIES:-5}
 [[ $TRIES =~ ^[1-9][0-9]?$ ]] || { echo "TRIES must be 1 to 99, not '$TRIES'" >&2; exit 2; }
-SETTLE=${SETTLE:-5} # seconds the writer runs before the kill
+SETTLE=${SETTLE:-5} # seconds between writer start and the kill
 
 fail() { echo "lost-write: $*" >&2; exit 1; }
 cd "$(dirname "$0")"
@@ -31,12 +32,11 @@ mkdir -p "${OUT:-results}"
 out=$(cd "${OUT:-results}" && pwd)
 work=$(mktemp -d)
 tag=lost-write-$$
-net='' isolated='' image='' boot='' machine=''
+net='' isolated='' image='' machine=''
 trap tidy EXIT
 
 tidy() {
     [ -z "$machine" ] || drop_machine "$machine"
-    [ -z "$boot" ] || vx disk remove "$boot" >/dev/null 2>&1 || true
     [ -z "$image" ] || vx disk remove "$image" >/dev/null 2>&1 || true
     for network in $net $isolated; do vx network remove "$network" >/dev/null 2>&1 || true; done
     rm -rf "${work:?}"
@@ -143,25 +143,12 @@ try_fork() { # NAME POINT ROUND: writes $round/NAME.json
     vx disk remove "$copy" >/dev/null 2>&1 || true
 }
 
-# busybox:1.37 must support dd conv=notrunc,fsync: it rejects unknown conv flags.
 net=$(vx network create --name "$tag-net" --json | id)
 isolated=$(vx network create --name "$tag-isolated" --json | id)
 image=$(vx disk from-image "$IMAGE" --name "$tag-image" --json | id)
 ready disk "$image"
-boot=$(vx disk copy "$image" --name "$tag-boot" --json | id)
-ready disk "$boot"
-machine=$(vx machine create "$boot" --name "$tag" --net "eth0=$net" --memory 512M --wait --json \
-    -- sh -c "($writer) >/dev/null 2>&1 & sleep 999999" | id)
-# shellcheck disable=SC2016 # the $(...) runs inside the machine
-if ! inside "$machine" sh -c 'printf 1 | dd of=/dd-check bs=4096 seek=0 conv=notrunc,fsync 2>/dev/null &&
-    [ "$(dd if=/dd-check bs=4096 count=1 2>/dev/null | tr -d "\0\n")" = 1 ] &&
-    printf 2 | dd of=/dd-check bs=4096 seek=0 conv=notrunc,fsync 2>/dev/null &&
-    [ "$(dd if=/dd-check bs=4096 count=1 2>/dev/null | tr -d "\0\n")" = 2 ]'; then
-    fail "dd with conv=notrunc,fsync does not work in $IMAGE"
-fi
-inside "$machine" rm -f /dd-check
-source_last >/dev/null || fail "the writer did not start"
 
+checked=0
 for arm in kill control; do
     log=$out/$arm.jsonl
     : >"$log"
@@ -169,25 +156,47 @@ for arm in kill control; do
         round=$work/$arm-$n
         mkdir "$round"
         during=no
-        before=$(source_last) || { verdict UNCLEAR "the writer stopped before the kill" >"$round/result.json"; record "$n" "$arm" "$during"; continue; }
+        say "$arm $n/$TRIES"
+        boot=$(vx disk copy "$image" --name "$tag-$arm-$n" --json | id)
+        ready disk "$boot"
+        machine=$(vx machine create "$boot" --name "$tag-$arm-$n" --net "eth0=$net" --memory 512M --wait --json \
+            -- sh -c "($writer) >/dev/null 2>&1 & sleep 999999" | id)
+        # busybox:1.37 must support dd conv=notrunc,fsync: it rejects unknown conv flags.
+        # shellcheck disable=SC2016 # the $(...) runs inside the machine
+        if [ "$checked" -eq 0 ]; then
+            if ! inside "$machine" sh -c 'printf 1 | dd of=/dd-check bs=4096 seek=0 conv=notrunc,fsync 2>/dev/null &&
+                [ "$(dd if=/dd-check bs=4096 count=1 2>/dev/null | tr -d "\0\n")" = 1 ] &&
+                printf 2 | dd of=/dd-check bs=4096 seek=0 conv=notrunc,fsync 2>/dev/null &&
+                [ "$(dd if=/dd-check bs=4096 count=1 2>/dev/null | tr -d "\0\n")" = 2 ]'; then
+                fail "dd with conv=notrunc,fsync does not work in $IMAGE"
+            fi
+            inside "$machine" rm -f /dd-check
+            checked=1
+        fi
+        before=$(source_last) || { verdict UNCLEAR "the writer did not start" >"$round/result.json"; record "$n" "$arm" "$during"; drop_machine "$machine"; machine=''; vx disk remove "$boot" >/dev/null 2>&1 || true; continue; }
         sleep "$SETTLE"
-        if ! running=$(source_last); then
-            verdict UNCLEAR "the writer stopped before the capture" >"$round/result.json"
+        running=$(source_last) || running=0
+        if [ "$running" -le "$before" ]; then
+            verdict UNCLEAR "the numbers stopped rising before the capture" >"$round/result.json"
             record "$n" "$arm" "$during"
+            drop_machine "$machine"
+            machine=''
+            vx disk remove "$boot" >/dev/null 2>&1 || true
             continue
         fi
-        [ "$running" -gt "$before" ] || { verdict UNCLEAR "the numbers stopped rising" >"$round/result.json"; record "$n" "$arm" "$during"; continue; }
         point=''
         said=$round/capture.err
         if [ "$arm" = kill ]; then
             sudo -n systemctl kill -s KILL virtax-storage
         fi
-        point=$(timeout 60 vx machine capture "$machine" --name "$tag-$arm-$n" --json 2>"$said" | id) || point=''
+        point=$(timeout 60 vx machine capture "$machine" --name "$tag-$arm-$n-point" --json 2>"$said" | id) || point=''
         if [ "$arm" = kill ] && ! sudo -n systemctl is-active --quiet virtax-storage; then
             during=yes
         fi
         wait_storage
-        if [ -z "$point" ]; then
+        if [ "$arm" = kill ] && [ "$during" != yes ]; then
+            verdict UNCLEAR "virtax-storage restarted before the capture finished" >"$round/result.json"
+        elif [ -z "$point" ]; then
             verdict UNCLEAR "the capture failed: $(cat "$said")" >"$round/result.json"
         else
             after=$(source_last) || after=0
@@ -200,6 +209,9 @@ for arm in kill control; do
             vx point remove "$point" >/dev/null 2>&1 || say "left behind: point $point"
         fi
         record "$n" "$arm" "$during"
+        drop_machine "$machine"
+        machine=''
+        vx disk remove "$boot" >/dev/null 2>&1 || true
     done
 done
 
