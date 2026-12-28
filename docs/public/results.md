@@ -40,3 +40,19 @@ Every group's finding came back on the new runner: each main sequence failed in 
 
 - 2 of the 5 tries of `pause plug unplug hibernate` passed.
 - 1 of the 5 tries of `plug capture unplug hibernate` (pattern B) failed as `dead-point` at step 1, `the state has 5 devices where the machine has 6`; the other 4 failed as `source-lost` at step 3, which is the kind the row counts.
+
+## Random sequences
+
+[hunt 52262984750](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52262984750), [hunt 52263306178](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263306178) and [hunt 52263321364](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263321364) ran `-f mode=seeds` after the maintainer's OK. Each job ran `drill hunt --disposable --seed N --length 8 --seconds 480` on virtax 0.1.20, which searches random sequences of eight operations. Seeds 1 to 4 were used by the earlier prototype in [hunt 51720140152](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152), so the seeds below were not used before.
+
+`Trials` counts the entries of `results` in the four `seed-N.json` reports of a run; `Findings` counts every entry of their `findings`, and one trial can hold more than one.
+
+| Run | Seeds | Trials | `passed` | `failed` | `refused` | Findings |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| [hunt 52262984750](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52262984750) | 5, 6, 7, 8 | 53 | 44 | 9 | 0 | 3 `dead-point`, 2 `source-lost`, 8 `stuck` |
+| [hunt 52263306178](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263306178) | 9, 10, 11, 12 | 30 | 18 | 12 | 0 | 7 `dead-point`, 3 `source-lost`, 11 `stuck` |
+| [hunt 52263321364](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263321364) | 13, 14, 15, 16 | 44 | 30 | 10 | 4 | 2 `dead-point`, 3 `source-lost`, 8 `stuck` |
+
+Every finding has the kind and reason of a group that the sweep and its replay on a new runner already showed: `dead-point` and `source-lost` carry the device-count error of [#2058](https://github.com/boxd-sh/virtax/issues/2058) and [#2051](https://github.com/boxd-sh/virtax/issues/2051), and `stuck` is `vx point wait` or `vx machine hibernate` not answering in time. No new finding appeared, so no finding needed a repeat on a new runner.
+
+Seed 6 and seed 16 ended `leftovers` — `clean()` could not remove three machines — so their jobs fail and the two runs that carry them show `failure` on GitHub. The reports of seed 6 and seed 16 stop after 14 and 9 trials. Seeds 5, 7, 8 and 9 to 15 ended `done`.
