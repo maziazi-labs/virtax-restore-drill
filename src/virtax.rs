@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::cluster::{Cluster, Look, Source, Trouble, Witness};
 use crate::vx::{inside, vx};
 
-/// The machine image when `IMAGE` is not set. The same as `spike/cluster.ts`.
+/// The machine image when `IMAGE` is not set.
 const DEFAULT_IMAGE: &str = "docker.io/library/busybox:1.37";
 
 /// The prefixes of names that one run makes. `clean` removes only `drill-try-`.

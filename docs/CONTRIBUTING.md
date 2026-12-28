@@ -12,14 +12,13 @@ One pull request covers one issue. A change to `src/cluster.rs` is a contract ch
 
 ## Checks
 
-You need Rust (`rust-toolchain.toml` names the version), `shellcheck`, `actionlint` and `jq`, and Node 24 for the prototype. Run
+You need Rust (`rust-toolchain.toml` names the version), `shellcheck`, `actionlint` and `jq`. Run
 what CI runs:
 
 ```bash
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-npm --prefix spike ci && npm --prefix spike run check && npm --prefix spike test
 test/run.sh
 shellcheck -x -P SCRIPTDIR scripts/*.sh test/*.sh
 actionlint

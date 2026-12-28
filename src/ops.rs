@@ -16,7 +16,7 @@ pub enum Op {
 }
 
 impl Op {
-    /// The five operations that are possible in the current disk state, in the order of `spike/search.ts`.
+    /// The five operations that are possible in the current disk state.
     const fn choices(plugged: bool) -> [Op; 5] {
         if plugged {
             [
@@ -72,7 +72,7 @@ impl FromStr for Op {
     }
 }
 
-/// `mulberry32`, the same numbers as `rng()` of `spike/search.ts`.
+/// `mulberry32`.
 #[derive(Debug, Clone)]
 pub struct Rng(u32);
 
@@ -159,7 +159,7 @@ pub fn shard(sequences: Vec<Vec<Op>>, k: usize, n: usize) -> Vec<Vec<Op>> {
         .collect()
 }
 
-/// Random operations of `length` that always have a `capture`, like `spike/search.ts`.
+/// Random operations of `length` that always have a `capture`.
 /// Requires `length >= 1`: an empty sequence can never contain a `capture`.
 pub fn generate(random: &mut Rng, length: usize) -> Vec<Op> {
     debug_assert!(length > 0, "generate needs length >= 1");
