@@ -159,6 +159,7 @@ for arm in kill control; do
         mkdir "$round"
         during=no
         point=''
+        said=$round/capture.err
         say "$arm $n/$TRIES"
         boot=$(vx disk copy "$image" --name "$tag-$arm-$n" --json | id)
         ready disk "$boot"
