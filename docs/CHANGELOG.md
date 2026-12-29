@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.3.0...v0.4.0) (2026-12-28)
+
+
+### Features
+
+* **demo:** show a dead point with one command ([#59](https://github.com/maziazi-labs/virtax-restore-drill/issues/59)) ([2d615e7](https://github.com/maziazi-labs/virtax-restore-drill/commit/2d615e75b0712f45f37c12b8ebd87a28857f7e09))
+
 ## [0.3.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.2.0...v0.3.0) (2026-12-28)
 
 
