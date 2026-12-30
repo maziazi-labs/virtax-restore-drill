@@ -531,6 +531,7 @@ impl Cluster for Planted {
                 Look::Runs(Witness {
                     memory: vec![0],
                     disk: vec![0],
+                    blocks: Vec::new(),
                 })
             }))
     }
@@ -559,6 +560,7 @@ impl Source for Planted {
         let look = Look::Runs(Witness {
             memory: state.memory.clone(),
             disk: state.disk.clone(),
+            blocks: Vec::new(),
         });
         state.points.insert(id.clone(), look);
         state.last_point = Some(id.clone());
@@ -597,12 +599,17 @@ impl Source for Planted {
         self.step().await
     }
 
+    async fn crash(&mut self) -> Result<(), Trouble> {
+        self.step().await
+    }
+
     async fn read(&mut self) -> Result<Witness, Trouble> {
         self.step().await?;
         let state = self.state.borrow();
         Ok(Witness {
             memory: state.memory.clone(),
             disk: state.disk.clone(),
+            blocks: Vec::new(),
         })
     }
 }

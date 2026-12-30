@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.4.1...v0.5.0) (2026-12-30)
+
+
+### Features
+
+* **core:** extend cluster contract for fault mode ([#73](https://github.com/maziazi-labs/virtax-restore-drill/issues/73)) ([b134540](https://github.com/maziazi-labs/virtax-restore-drill/commit/b134540ed5b9758bc4f79c0cad33ab6ae99c832c))
+* **faults:** replay with a storage crash ([#76](https://github.com/maziazi-labs/virtax-restore-drill/issues/76)) ([7f3e45c](https://github.com/maziazi-labs/virtax-restore-drill/commit/7f3e45c15f1868448302ab262a049e8eedb586db))
+
+## [0.4.1](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.4.0...v0.4.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **faults:** write lost-write probe results under repo root results/ ([#69](https://github.com/maziazi-labs/virtax-restore-drill/issues/69)) ([7b47082](https://github.com/maziazi-labs/virtax-restore-drill/commit/7b47082e1587bbca74d5006533eb92a200f26d21))
+
 ## [0.4.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.3.0...v0.4.0) (2026-12-28)
 
 
