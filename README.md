@@ -105,9 +105,10 @@ sequence five times.
 | Command | Run on an empty GitHub runner |
 | --- | --- |
 | `scripts/demo.sh` | [hunt 52241216195](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52241216195), job `demo`: exit 0 |
-| `drill hunt --disposable --shard 1/10` | [sweep (1) of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161197935434): report complete, job red at cleanup |
-| `drill replay --disposable --times 5 capture capture plug` | [replay (capture capture plug) of hunt 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872293): exit 0 |
-| `drill summary results/` | [summary of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161231644438) ran on nine complete reports; after [shard 8 of hunt 52173097138](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52173097138) the ten reports make `drill summary results/` exit 0 with `K1: met`, `K2 (sweep): met` |
+| `scripts/virtax-up.sh` | install step of [sweep (1) in hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161197935434): success |
+| `drill hunt --disposable --shard 1/10` | [sweep (1) of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161197935434): 78 trials, report complete, job red at cleanup |
+| `drill replay --disposable --times 5 capture capture plug` | [replay (capture capture plug) of hunt 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872293): job green, `drill exited with 1` (a finding, as expected) |
+| `drill summary results/` | [summary of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161231644438) ran while shard 8 was incomplete (35 sequences in no report) and exited 1; after [shard 8 of hunt 52173097138](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52173097138) the ten reports make `drill summary results/` exit 0 with `K1: met`, `K2 (sweep): met` |
 
 `drill` is `cargo run --release --`, or `target/release/drill` after `cargo build --release`. On GitHub,
 **Actions → hunt → Run workflow** runs a `sweep`, `replay`, `seeds`, `demo` or `faults-probe`; the report is in the run's
