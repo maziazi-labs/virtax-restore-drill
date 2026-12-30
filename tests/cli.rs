@@ -8,11 +8,48 @@ fn drill(args: &[&str]) -> Output {
 }
 
 #[test]
-fn a_command_that_is_not_built_yet_never_looks_like_a_pass() {
+fn the_help_text_names_only_commands_that_are_built() {
+    let output = drill(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let said = String::from_utf8(output.stdout).unwrap();
+    for command in ["hunt", "replay", "summary"] {
+        assert!(
+            said.contains(command),
+            "help does not name {command}:\n{said}"
+        );
+    }
+    assert!(
+        !said.contains("not built"),
+        "help names an unbuilt command:\n{said}"
+    );
+    assert!(
+        !said.contains("check"),
+        "help names an unbuilt command:\n{said}"
+    );
+    let output = drill(&["replay", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        said.contains("--disposable") && said.contains("--times"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("--faults"),
+        "help names an unbuilt flag:\n{said}"
+    );
+    assert!(
+        !said.contains("not built"),
+        "help names an unbuilt flag:\n{said}"
+    );
+}
+
+#[test]
+fn a_command_that_is_not_built_is_a_usage_error() {
     let output = drill(&["check"]);
     assert_eq!(output.status.code(), Some(2));
     let said = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(said, "drill: check is not built yet\n");
+    assert!(said.contains("unrecognized subcommand"), "{said}");
+    assert!(!said.contains("not built yet"), "{said}");
 }
 
 #[test]

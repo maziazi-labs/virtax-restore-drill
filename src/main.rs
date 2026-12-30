@@ -43,8 +43,6 @@ enum Command {
     Replay(Replay),
     /// Add up the ten reports of a sweep and judge K1 and the sweep half of K2
     Summary(Summary),
-    /// Check one point of your own (not built yet)
-    Check,
 }
 
 /// `drill hunt --disposable [--up-to 4] [--shard K/N] [--seconds 3600] [--shrink-seconds 2400]`
@@ -81,7 +79,7 @@ struct Summary {
     directory: PathBuf,
 }
 
-/// `drill replay --disposable [--times 1] [--faults] OPERATION...`
+/// `drill replay --disposable [--times 1] OPERATION...`
 #[derive(Args)]
 struct Replay {
     /// The cluster may be thrown away: replay makes and deletes machines
@@ -90,9 +88,6 @@ struct Replay {
     /// How many times to run the sequence
     #[arg(long, default_value_t = 1)]
     times: u32,
-    /// Replay with a storage crash (not built yet)
-    #[arg(long)]
-    faults: bool,
     /// The operations of the sequence, in order
     #[arg(value_name = "OPERATION", required = true)]
     operations: Vec<String>,
@@ -103,10 +98,6 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
         Command::Hunt(args) => hunt(args),
         Command::Replay(args) => replay(args),
         Command::Summary(args) => summary(&args.directory),
-        Command::Check => {
-            eprintln!("drill: check is not built yet");
-            Ok(USAGE)
-        }
     }
 }
 
@@ -253,10 +244,6 @@ async fn run_hunt(
 fn replay(args: Replay) -> anyhow::Result<u8> {
     if !args.disposable {
         eprintln!("drill: replay needs --disposable");
-        return Ok(USAGE);
-    }
-    if args.faults {
-        eprintln!("drill: replay --faults is not built yet");
         return Ok(USAGE);
     }
     if args.times == 0 {

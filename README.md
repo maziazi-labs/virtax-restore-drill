@@ -4,6 +4,18 @@ A `ready` virtax point says that its memory and disks are in the pool. It does n
 `drill` runs every valid sequence of up to four operations (`write`, `capture`, `plug`, `unplug`, `hibernate`, `pause`) on
 real virtax, starts a fork from every point, and records the sequences after which a `ready` point does not start.
 
+## Built during the hackathon
+
+Everything here was built during the hackathon, from the first commit on 25 December 2026: `drill`, the shell scripts,
+the workflows and the runs in this README. The optional milestones were decided on evidence:
+
+- **v0.5.0, fault mode:** the probe in
+  [hunt 52677979281](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52677979281) lost a write in 5 of 5
+  tries with `virtax-storage` killed, and 0 of 5 without the kill. Fault mode is tracked in
+  [#25](https://github.com/maziazi-labs/virtax-restore-drill/issues/25) and is not in this build yet.
+- **v0.6.0, the point check:** tracked in [#26](https://github.com/maziazi-labs/virtax-restore-drill/issues/26) and not in
+  this build yet.
+
 ## What the sweep found
 
 [hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262) ran the ten shards on
@@ -66,35 +78,56 @@ tries of `plug capture unplug hibernate` failed as `dead-point` at its first ste
 
 ## Run it
 
-On a disposable x86-64 Linux server with KVM, `jq` and `sudo` without a password, one command builds `drill`, installs virtax
-and shows a dead point:
+On a disposable x86-64 Linux server with KVM, kernel 6.17 or later, `jq` and `sudo` without a password, one command
+builds `drill`, installs virtax and shows a dead point:
 
 ```bash
 scripts/demo.sh
 ```
 
-`scripts/demo.sh` and `scripts/virtax-up.sh` change the server: they add an SSH key, a sysctl setting and two iptables rules,
-and virtax has no uninstall. `.virtax/` holds the cluster's root keys and is ignored by git.
+[hunt 52241216195](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52241216195) ran it on an empty
+GitHub runner and exited 0. `scripts/demo.sh` and `scripts/virtax-up.sh` change the server: they add an SSH key, a sysctl
+setting and two iptables rules, and virtax has no uninstall. `.virtax/` holds the cluster's root keys and is ignored by
+git.
 
 After `scripts/virtax-up.sh && source .virtax/env`:
 
 ```bash
 drill hunt --disposable --shard 1/10
-drill replay --disposable capture capture plug
+drill replay --disposable --times 5 capture capture plug
 drill summary results/
 ```
 
-`drill` is `cargo run --release --`, or `target/release/drill` after `cargo build --release`. On GitHub, **Actions → hunt →
-Run workflow** runs `sweep`, `replay`, `seeds` or `demo`; the report is in the run's artifacts. An earlier prototype search is
-[run 51720140152](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152).
+`drill hunt --disposable --shard 1/10` writes `results/sweep-1.json`; the ten shards write `sweep-1.json` to
+`sweep-10.json`, which `drill summary results/` adds up. `drill replay` writes `results/replay.json`; `--times 5` runs the
+sequence five times.
+
+| Command | Run on an empty GitHub runner |
+| --- | --- |
+| `scripts/demo.sh` | [hunt 52241216195](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52241216195), job `demo`: exit 0 |
+| `drill hunt --disposable --shard 1/10` | [sweep (1) of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161197935434): report complete, job red at cleanup |
+| `drill replay --disposable --times 5 capture capture plug` | [replay (capture capture plug) of hunt 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872293): exit 0 |
+| `drill summary results/` | [summary of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161231644438) ran on nine complete reports; after [shard 8 of hunt 52173097138](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52173097138) the ten reports make `drill summary results/` exit 0 with `K1: met`, `K2 (sweep): met` |
+
+`drill` is `cargo run --release --`, or `target/release/drill` after `cargo build --release`. On GitHub,
+**Actions → hunt → Run workflow** runs a `sweep`, `replay`, `seeds`, `demo` or `faults-probe`; the report is in the run's
+artifacts. Those five modes ran on empty runners in
+[sweep 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262),
+[replay 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938),
+[seeds 52262984750](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52262984750),
+[seeds 52263306178](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263306178),
+[seeds 52263321364](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263321364),
+[demo 52241216195](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52241216195) and
+[faults-probe 52677979281](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52677979281). An earlier
+prototype search is [run 51720140152](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152).
+`faults-probe` gets a runner of its own; ask the maintainer before starting it. `docs/HANDOFF.md` records the lost-write
+command and rate if fault mode is built.
 
 ## Develop
 
-`drill` is written in Rust: `cargo run -- --help`, `cargo test`, `test/run.sh`.
-
-Ask the maintainer before starting `faults-probe`: **Actions → hunt → Run workflow** with `mode=faults-probe` runs
-`scripts/lost-write.sh` on a fresh runner, five tries with `virtax-storage` killed and five without. A `ready` point that
-lost a write decides whether fault mode is built; `docs/HANDOFF.md` records the command and rate if it does.
+`drill` is written in Rust. `cargo run -- --help` lists the commands; `cargo test` and `test/run.sh` run the tests without
+a cluster, and [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) lists the checks that the
+[ci gate](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52676672773) runs.
 
 [docs/HANDOFF.md](docs/HANDOFF.md) describes what is built and its limits, and [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)
 has the workflow. [docs/public/results.md](docs/public/results.md) has the full numbers and the run links.
