@@ -30,6 +30,8 @@ pub enum Trouble {
 pub struct Witness {
     pub memory: Vec<u64>,
     pub disk: Vec<u64>,
+    /// The numbers read from `/blocks` in fault mode. Empty in normal trials.
+    pub blocks: Vec<u64>,
 }
 
 /// What a fork of one point showed. The text is the reason.
@@ -56,6 +58,8 @@ pub trait Source {
     async fn hibernate(&mut self) -> Result<bool, Trouble>;
     /// Waits 5 seconds. This is not `vx machine pause`.
     async fn pause(&mut self) -> Result<(), Trouble>;
+    /// Kills `virtax-storage` during a fault-mode trial.
+    async fn crash(&mut self) -> Result<(), Trouble>;
     async fn read(&mut self) -> Result<Witness, Trouble>;
 }
 
