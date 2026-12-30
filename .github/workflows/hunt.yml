@@ -348,4 +348,4 @@ jobs:
         with:
           name: faults-probe
           path: results/
-          if-no-files-found: ignore
+          if-no-files-found: error
