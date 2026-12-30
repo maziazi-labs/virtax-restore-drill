@@ -374,6 +374,18 @@ built only when the script has really lost a write.
 - The tool refuses to run when `VIRTAX_API` is not an address of this server, and waits for `virtax-storage` before every trial and
   before it looks at a point.
 
+- **The small script first:** `scripts/lost-write.sh` (GitHub mode `faults-probe`) decides whether one worker can lose a
+  write at all, before any code is built for this mode. It checks that `dd` with `conv=notrunc,fsync` works in
+  `busybox:1.37`, then runs five tries with the kill and five without. The writer writes n into block n of `/blocks` with
+  `printf '%s\n' "$n" | dd of=/blocks bs=4096 seek=$((n - 1)) conv=notrunc,fsync` — one 4 KiB block every 10 ms,
+  about 100 blocks/s (400 KiB/s) — and notes n in `/witness/value` on tmpfs only after `fsync` succeeded. The kill
+  comes 5 s after the writer starts, and the capture follows at once; a kill try counts only when the capture finished while
+  `virtax-storage` was down. Each fork reads m from its memory, drops caches,
+  and checks blocks 1 to m on its disk.
+- **Decision:** if a fork's memory says m and a number from 1 to m is missing on its disk, put the command and the rate
+  that worked above, then build `replay --faults` (K3). If no write is lost, say so in the README and close v0.5.0.
+  Ask the maintainer before starting `faults-probe` on GitHub: it gets a runner of its own.
+
 ## Check
 
 `drill check POINT` waits up to 120 s for the point, starts a fork in a network of its own with no way out, runs `--check` in it once

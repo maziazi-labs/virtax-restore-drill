@@ -5,6 +5,7 @@
 # job `summary` downloads every report and runs `drill summary`. mode=seeds runs `drill hunt --seed N`
 # on every entry of `list` (1 to 4 by default). `list` is a JSON list that becomes the matrix.
 # mode=demo runs scripts/demo.sh on an empty runner: it builds `drill` before it installs virtax.
+# mode=faults-probe runs scripts/lost-write.sh to decide whether one worker can lose a write.
 name: hunt
 
 on:
@@ -20,6 +21,7 @@ on:
           - sweep
           - seeds
           - demo
+          - faults-probe
       list:
         description: A JSON list that becomes the matrix (sweep defaults to 1 to 10, seeds to 1 to 4, probe to ["probe"])
         default: ""
@@ -313,3 +315,37 @@ jobs:
         run: |
           chmod +x bin/drill
           ./bin/drill summary results/
+
+  faults-probe:
+    if: inputs.mode == 'faults-probe'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install virtax
+        timeout-minutes: 8
+        run: scripts/virtax-up.sh
+
+      - name: Lost-write probe
+        timeout-minutes: 20
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          scripts/lost-write.sh
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      # results/ only: .virtax/ holds the cluster's keys.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: faults-probe
+          path: results/
+          if-no-files-found: ignore

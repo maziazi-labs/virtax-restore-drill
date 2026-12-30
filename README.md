@@ -92,6 +92,10 @@ Run workflow** runs `sweep`, `replay`, `seeds` or `demo`; the report is in the r
 
 `drill` is written in Rust: `cargo run -- --help`, `cargo test`, `test/run.sh`.
 
+Ask the maintainer before starting `faults-probe`: **Actions → hunt → Run workflow** with `mode=faults-probe` runs
+`scripts/lost-write.sh` on a fresh runner, five tries with `virtax-storage` killed and five without. A `ready` point that
+lost a write decides whether fault mode is built; `docs/HANDOFF.md` records the command and rate if it does.
+
 [docs/HANDOFF.md](docs/HANDOFF.md) describes what is built and its limits, and [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)
 has the workflow. [docs/public/results.md](docs/public/results.md) has the full numbers and the run links.
 
