@@ -4,11 +4,14 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::env;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use serde_json::Value;
+use tokio::process::Command;
 
 use crate::cluster::{Cluster, Look, Source, Trouble, Witness};
 use crate::vx::{inside, vx};
@@ -38,8 +41,12 @@ const REASON_STABLE: Duration = Duration::from_secs(10);
 /// A wake that takes more than this is slow (`hibernate` answers true).
 const SLOW_WAKE: Duration = Duration::from_secs(60);
 
-/// How long the source machine is left alone after its first write, because of virtax#2008.
+/// How long the source machine is left alone after its first write, because of virtax#2008. In fault mode
+/// the writer gets the same time before the sequence starts.
 const SETTLE: Duration = Duration::from_secs(5);
+
+/// How long `virtax-storage` may take to come back after the crash. The scripts wait 120 seconds for it.
+const STORAGE_LIMIT: Duration = Duration::from_secs(120);
 
 /// What `pause` waits. It is not `vx machine pause`.
 const PAUSE: Duration = Duration::from_secs(5);
@@ -53,11 +60,25 @@ const WRITE_PAUSE: Duration = Duration::from_secs(1);
 /// (`tests/samples/tmpfs.json`), so it is made in the machine's own world.
 const SOURCE_COMMAND: &str = "mkdir -p /witness && mount -t tmpfs tmpfs /witness; sleep 999999";
 
+/// The main process of a fault-mode source machine: as [`SOURCE_COMMAND`], and it starts the writer in the
+/// background. The writer writes n into block n of `/blocks`, waits for `fsync`, and notes n in memory only
+/// after the write was done; a failed write is repeated with the same n.
+const FAULT_SOURCE_COMMAND: &str = "mkdir -p /witness && mount -t tmpfs tmpfs /witness; \
+truncate -s 16M /blocks; ( n=1; while :; do until printf '%s\\n' \"$n\" | dd of=/blocks bs=4096 seek=$((n - 1)) conv=notrunc,fsync 2>/dev/null; do sleep 0.01; done; echo \"$n\" >>/witness/value; sleep 0.01; n=$((n + 1)); done ) >/dev/null 2>&1 & sleep 999999";
+
+/// Reads the numbers that `/blocks` holds from 1 to the last number in `/witness/value`: block n holds the
+/// number n. Answers one number per line.
+const BLOCKS_COMMAND: &str = "if [ -e /blocks ]; then m=$(tail -n 1 /witness/value 2>/dev/null); n=1; \
+while [ \"$n\" -le \"${m:-0}\" ]; do v=$(dd if=/blocks bs=4096 skip=$((n - 1)) count=1 2>/dev/null | tr -d '\\0\\n'); \
+if [ \"$v\" = \"$n\" ]; then echo \"$n\"; fi; n=$((n + 1)); done; fi";
+
 /// The real cluster: the base disk of the image and two networks, made by [`connect`].
 pub struct Virtax {
     image: String,
     network: String,
     isolated: String,
+    /// Fault mode: the source machine runs the writer, and every look reads `/blocks` and the crash exists.
+    faults: bool,
     /// Machines that `clean` could not remove: a machine the storage server refuses costs a minute on every
     /// try, so it is left until it is gone from the list.
     unremoved: RefCell<HashSet<String>>,
@@ -69,6 +90,7 @@ pub struct VirtaxSource {
     prefix: String,
     extra: String,
     points: usize,
+    faults: bool,
 }
 
 /// What starting a fork showed: the ID of the fork that runs, or the `Look` that says why it does not.
@@ -101,11 +123,31 @@ fn new_name(prefix: &str) -> String {
     format!("{prefix}{}-{millis}-{count}", std::process::id())
 }
 
+/// Whether `VIRTAX_API` is an address of this server. Fault mode kills the storage service of this host, so
+/// it refuses to run against another one. An unset or non-address value is not this server.
+pub fn api_is_this_server() -> bool {
+    let Ok(address) = env::var("VIRTAX_API") else {
+        return false;
+    };
+    let Ok(ip) = address.parse::<IpAddr>() else {
+        return false;
+    };
+    !ip.is_unspecified() && UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
+}
+
 /// Connects to the cluster and makes the base disk and the two networks.
 ///
 /// Anything named `drill-base-` that an earlier run left behind is removed first: base things live from the
-/// start of the tool to its end.
+/// start of the tool to its end. Fault mode first waits for `virtax-storage` to be active.
 pub async fn connect() -> anyhow::Result<Virtax> {
+    connect_with(false).await
+}
+
+/// Connects like [`connect`], in fault mode when `faults` is true.
+pub async fn connect_with(faults: bool) -> anyhow::Result<Virtax> {
+    if faults {
+        wait_storage().await.map_err(waited)?;
+    }
     remove_all(BASE_PREFIX).await?;
     let base = new_name(BASE_PREFIX);
     let made = async {
@@ -120,6 +162,7 @@ pub async fn connect() -> anyhow::Result<Virtax> {
             image,
             network,
             isolated,
+            faults,
             unremoved: RefCell::new(HashSet::new()),
         }),
         Err(trouble) => {
@@ -295,16 +338,27 @@ impl Cluster for Virtax {
 
     /// Removes what trials left behind. Only names beginning with `drill-try-` are touched.
     async fn clean(&self) -> anyhow::Result<usize> {
+        if self.faults {
+            wait_storage().await.map_err(waited)?;
+        }
         remove_all_remembering(TRY_PREFIX, Some(&self.unremoved)).await
     }
 
     /// Makes a source machine with its extra disk, writes 0, then waits 5 seconds because of virtax#2008.
     async fn start(&self) -> Result<Self::Source, Trouble> {
+        if self.faults {
+            wait_storage().await?;
+        }
         let prefix = new_name(TRY_PREFIX);
         // The extra disk is made here, before the sequence: making it during `plug` would add a delay that
         // hides the race of #2058.
         let boot = making(copy_disk(&self.image, &format!("{prefix}-boot")).await)?;
         let extra = making(create_extra_disk(&format!("{prefix}-extra")).await)?;
+        let command = if self.faults {
+            FAULT_SOURCE_COMMAND
+        } else {
+            SOURCE_COMMAND
+        };
         let text = making(
             vx(
                 &[
@@ -322,7 +376,7 @@ impl Cluster for Virtax {
                     "--",
                     "sh",
                     "-c",
-                    SOURCE_COMMAND,
+                    command,
                 ],
                 MAKE_LIMIT,
             )
@@ -334,14 +388,26 @@ impl Cluster for Virtax {
             prefix,
             extra,
             points: 0,
+            faults: self.faults,
         };
-        making(source.write(0).await)?;
+        if !self.faults {
+            making(source.write(0).await)?;
+        }
         tokio::time::sleep(SETTLE).await;
         Ok(source)
     }
 
-    /// Looks at a point by starting a fork of it in the isolated network.
+    /// Looks at a point by starting a fork of it in the isolated network. In fault mode it first waits for
+    /// `virtax-storage`, and reads the blocks of the fork instead of `/proof`.
     async fn look(&self, point: &str) -> anyhow::Result<Look> {
+        if self.faults {
+            match wait_storage().await {
+                Ok(()) => {}
+                Err(Trouble::Broken(error)) => return Err(error),
+                Err(trouble) => return Ok(Look::Unclear(trouble.to_string())),
+            }
+        }
+        let faults = self.faults;
         let prefix = new_name(TRY_PREFIX);
         let options = ForkOptions {
             prefix: &prefix,
@@ -350,12 +416,19 @@ impl Cluster for Virtax {
         };
         with_fork(point, options, async |started| match started {
             Started::Not(look) => Ok(look),
-            Started::Runs(fork) => match read_witness(&fork).await {
-                Ok(witness) => Ok(Look::Runs(witness)),
-                Err(Trouble::Broken(error)) => Err(error),
-                Err(trouble @ Trouble::Unclear(_)) => Ok(Look::Unclear(trouble.to_string())),
-                Err(trouble) => Ok(Look::Stuck(trouble.to_string())),
-            },
+            Started::Runs(fork) => {
+                let read = if faults {
+                    read_fault_witness(&fork).await
+                } else {
+                    read_witness(&fork).await
+                };
+                match read {
+                    Ok(witness) => Ok(Look::Runs(witness)),
+                    Err(Trouble::Broken(error)) => Err(error),
+                    Err(trouble @ Trouble::Unclear(_)) => Ok(Look::Unclear(trouble.to_string())),
+                    Err(trouble) => Ok(Look::Stuck(trouble.to_string())),
+                }
+            }
         })
         .await?
     }
@@ -439,21 +512,99 @@ impl Source for VirtaxSource {
         Ok(())
     }
 
+    /// Kills `virtax-storage`: `sudo -n systemctl kill -s KILL virtax-storage`. Only fault mode has it.
     async fn crash(&mut self) -> Result<(), Trouble> {
-        Err(Trouble::Broken(anyhow::anyhow!(
-            "fault mode crash is not implemented yet"
-        )))
+        if !self.faults {
+            return Err(Trouble::Broken(anyhow::anyhow!(
+                "crash is only an operation of replay --faults"
+            )));
+        }
+        let output = systemctl(&["kill", "-s", "KILL", "virtax-storage"], OPERATION_LIMIT).await?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(Trouble::Unclear(format!(
+                "virtax-storage could not be killed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
     }
 
     async fn read(&mut self) -> Result<Witness, Trouble> {
+        if self.faults {
+            wait_storage().await?;
+            return source_witness_in(&self.id, true).await;
+        }
         source_witness(&self.id).await
+    }
+}
+
+/// Runs `sudo -n systemctl ARGS` with a limit and answers its output.
+async fn systemctl(args: &[&str], limit: Duration) -> Result<std::process::Output, Trouble> {
+    let mut command = Command::new("sudo");
+    command
+        .arg("-n")
+        .arg("systemctl")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = command.spawn().map_err(|error| {
+        Trouble::Broken(anyhow::Error::new(error).context("sudo cannot be started"))
+    })?;
+    match tokio::time::timeout(limit, child.wait_with_output()).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(Trouble::Broken(
+            anyhow::Error::new(error).context("sudo cannot be read"),
+        )),
+        Err(_) => Err(Trouble::Unclear(format!(
+            "sudo -n systemctl {} did not answer in {limit:?}",
+            args.join(" ")
+        ))),
+    }
+}
+
+/// Waits until `virtax-storage` is active again: before a trial and before a look at a point in fault mode.
+async fn wait_storage() -> Result<(), Trouble> {
+    let deadline = Instant::now() + STORAGE_LIMIT;
+    loop {
+        let output =
+            systemctl(&["is-active", "--quiet", "virtax-storage"], OPERATION_LIMIT).await?;
+        if output.status.success() {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(Trouble::Unclear(format!(
+                "virtax-storage is not active after {STORAGE_LIMIT:?}"
+            )));
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// In a call that answers `anyhow::Result`, a failed wait for `virtax-storage` is the drill's `Broken`.
+fn waited(trouble: Trouble) -> anyhow::Error {
+    match trouble {
+        Trouble::Broken(error) => error,
+        other => anyhow::Error::new(other),
     }
 }
 
 /// Reads the witness of the source machine, and when that fails uses the table for a wake in "Results" of
 /// `docs/HANDOFF.md` on `vx machine get`.
 async fn source_witness(machine: &str) -> Result<Witness, Trouble> {
-    match read_witness(machine).await {
+    source_witness_in(machine, false).await
+}
+
+/// Reads the witness of the source machine, reading `/blocks` instead of `/proof` in fault mode.
+async fn source_witness_in(machine: &str, faults: bool) -> Result<Witness, Trouble> {
+    let read = if faults {
+        read_fault_witness(machine).await
+    } else {
+        read_witness(machine).await
+    };
+    match read {
         Ok(witness) => Ok(witness),
         // No capacity, no answer from the API, or dropping the caches failed: the trial does not count.
         Err(trouble @ Trouble::Unclear(_)) => Err(trouble),
@@ -524,9 +675,19 @@ fn write_command(value: u64) -> String {
 /// Reads the witness of a machine in the order of "Rules for a finding": memory, then drop the caches, then
 /// disk. A failure of `vx` is not data: it is tried again every second for up to 40 seconds.
 pub async fn read_witness(machine: &str) -> Result<Witness, Trouble> {
+    read_witness_in(machine, false).await
+}
+
+/// Reads the fault-mode witness of a fork: memory, drop the caches, then the blocks that `/blocks` holds from
+/// 1 to the last number in memory. A failure of `vx` is not data: it is tried again for up to 40 seconds.
+async fn read_fault_witness(machine: &str) -> Result<Witness, Trouble> {
+    read_witness_in(machine, true).await
+}
+
+async fn read_witness_in(machine: &str, faults: bool) -> Result<Witness, Trouble> {
     let deadline = Instant::now() + WITNESS_LIMIT;
     loop {
-        match read_witness_once(machine).await {
+        match read_witness_once(machine, faults).await {
             Ok(witness) => return Ok(witness),
             // No capacity or no answer from the API: stop, the trial does not count.
             // If dropping the caches fails, the point is unclear ("Rules for a finding").
@@ -544,9 +705,23 @@ pub async fn read_witness(machine: &str) -> Result<Witness, Trouble> {
     }
 }
 
-async fn read_witness_once(machine: &str) -> Result<Witness, Trouble> {
+async fn read_witness_once(machine: &str, faults: bool) -> Result<Witness, Trouble> {
     let memory = read_file(machine, "/witness/value").await?;
     drop_caches(machine).await?;
+    if faults {
+        let said = inside(machine, BLOCKS_COMMAND, INSIDE_LIMIT).await?;
+        if said.code != 0 {
+            return Err(Trouble::Refused(format!(
+                "reading /blocks exited with {}",
+                said.code
+            )));
+        }
+        return Ok(Witness {
+            memory: numbers(&memory),
+            disk: Vec::new(),
+            blocks: numbers(&said.output),
+        });
+    }
     let disk = read_file(machine, "/proof").await?;
     Ok(Witness {
         memory: numbers(&memory),

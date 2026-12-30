@@ -1,6 +1,7 @@
 # Runs real virtax on a GitHub-hosted runner (nested KVM), one fresh single-node cluster per job.
 # mode=probe asks the open questions and writes results/samples/. mode=replay builds `drill` once,
-# then runs `drill replay` on every entry of `list`, one fresh cluster per entry. mode=sweep builds
+# then runs `drill replay` on every entry of `list`, one fresh cluster per entry (`faults` adds --faults
+# for K3: `crash capture` and `capture` with `times` 5). mode=sweep builds
 # `drill` once and runs `drill hunt --shard K/10` on every entry of `list` (1 to 10 by default); its
 # job `summary` downloads every report and runs `drill summary`. mode=seeds runs `drill hunt --seed N`
 # on every entry of `list` (1 to 4 by default). `list` is a JSON list that becomes the matrix.
@@ -28,6 +29,10 @@ on:
       times:
         description: How many times each entry of list runs
         default: "1"
+      faults:
+        description: Replay with a storage crash (mode replay)
+        type: boolean
+        default: false
       version:
         description: virtax release
         default: 0.1.20
@@ -168,13 +173,16 @@ jobs:
         timeout-minutes: 24
         env:
           TARGET: ${{ matrix.target }}
+          FAULTS: ${{ inputs.faults }}
         run: |
           source .virtax/env
           echo "::add-mask::$VIRTAX_API_KEY"
           mkdir -p results
           read -r -a operations <<< "$TARGET"
+          faults=()
+          if [ "$FAULTS" = "true" ]; then faults=(--faults); fi
           set +e
-          ./bin/drill replay --disposable --times "$TIMES" "${operations[@]}" 2>&1 | tee results/replay.log
+          ./bin/drill replay --disposable --times "$TIMES" "${faults[@]}" "${operations[@]}" 2>&1 | tee results/replay.log
           code=${PIPESTATUS[0]}
           set -e
           echo "drill exited with $code"

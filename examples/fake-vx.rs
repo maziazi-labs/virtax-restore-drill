@@ -23,6 +23,7 @@
 //! - `gap-waiting`: when present, `machine get` shows a reason, then none, then the same reason again
 //! - `lose-create-id`: when present, `machine create` makes the machine and then dies by a signal
 //! - `unremovable`: text; a machine whose name contains it refuses `machine remove`
+//! - `crashed`: when present, the next capture loses the last block of `/blocks` (fault mode)
 
 use std::env;
 use std::fs;
@@ -69,6 +70,12 @@ struct Machine {
     proof_exists: bool,
     #[serde(default)]
     memory_exists: bool,
+    /// The numbers that `/blocks` holds in fault mode. Empty in normal trials.
+    #[serde(default)]
+    blocks: Vec<u64>,
+    /// Whether this machine runs the fault-mode writer.
+    #[serde(default)]
+    writer: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -104,6 +111,8 @@ struct Point {
     proof_exists: bool,
     #[serde(default)]
     memory_exists: bool,
+    #[serde(default)]
+    blocks: Vec<u64>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -569,7 +578,7 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                     })
                 })
                 .collect();
-            let (proof, memory, proof_exists, memory_exists, other_disks) =
+            let (proof, memory, proof_exists, memory_exists, blocks_held, other_disks) =
                 match words.value("point") {
                     Some(point_id) => {
                         let found = state
@@ -593,11 +602,19 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                             found.memory,
                             found.proof_exists,
                             found.memory_exists,
+                            found.blocks,
                             other,
                         )
                     }
-                    None => (Vec::new(), Vec::new(), false, false, Vec::new()),
+                    None => (Vec::new(), Vec::new(), false, false, Vec::new(), Vec::new()),
                 };
+            // The fault-mode source machine runs the writer, which has noted 1 to 4 so far.
+            let writer = words.rest.join(" ").contains("of=/blocks");
+            let (memory, memory_exists, blocks_held) = if writer {
+                (vec![1, 2, 3, 4], true, vec![1, 2, 3, 4])
+            } else {
+                (memory, memory_exists, blocks_held)
+            };
             let mut disks = vec![NamedRef {
                 name: "boot".to_owned(),
                 disk: boot.to_owned(),
@@ -616,6 +633,8 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 memory,
                 proof_exists,
                 memory_exists,
+                blocks: blocks_held,
+                writer,
             };
             let answer = json!({
                 "id": machine.id,
@@ -682,6 +701,12 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
             let machine = find_machine(state, dir, id)?.clone();
             let name = words.value("name").unwrap_or("").to_owned();
             let capture = fresh(state, "pnt");
+            let mut blocks_held = machine.blocks.clone();
+            // A capture during the storage outage loses the last block that the writer noted in memory.
+            if control(dir, "crashed").is_some() {
+                blocks_held.pop();
+                let _ = fs::remove_file(dir.join("crashed"));
+            }
             state.points.push(Point {
                 id: capture.clone(),
                 name,
@@ -693,7 +718,20 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 memory: machine.memory.clone(),
                 proof_exists: machine.proof_exists,
                 memory_exists: machine.memory_exists,
+                blocks: blocks_held,
             });
+            // The writer goes on: it notes the next number after the capture.
+            if machine.writer
+                && let Some(source) = state
+                    .machines
+                    .iter_mut()
+                    .find(|found| found.id == machine.id)
+            {
+                let next = source.memory.last().copied().unwrap_or(0) + 1;
+                source.blocks.push(next);
+                source.memory.push(next);
+                source.memory_exists = true;
+            }
             print_id(&capture, json);
             Ok(0)
         }
@@ -973,6 +1011,22 @@ fn speak(dir: &Path, machine: &mut Machine, command: &str) -> (i32, String) {
 }
 
 fn speak_part(dir: &Path, machine: &mut Machine, part: &str) -> (i32, String) {
+    // The blocks command of fault mode: answers the numbers that `/blocks` holds from 1 to the last number
+    // in memory.
+    if part.contains("dd if=/blocks") {
+        let m = if machine.memory_exists {
+            machine.memory.last().copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let mut output = String::new();
+        for number in &machine.blocks {
+            if (1..=m).contains(number) {
+                output.push_str(&format!("{number}\n"));
+            }
+        }
+        return (0, output);
+    }
     // `if [ -e PATH ]; then CAT; fi`
     if let Some(rest) = part.strip_prefix("if [ -e ") {
         let Some((path, then)) = rest.split_once(" ]; then ") else {

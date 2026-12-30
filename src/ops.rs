@@ -13,6 +13,8 @@ pub enum Op {
     Unplug,
     Hibernate,
     Pause,
+    /// Kills `virtax-storage`. Only `replay --faults` has it; `all` and `generate` never use it.
+    Crash,
 }
 
 impl Op {
@@ -46,6 +48,7 @@ impl Op {
             Self::Unplug => "unplug",
             Self::Hibernate => "hibernate",
             Self::Pause => "pause",
+            Self::Crash => "crash",
         }
     }
 }
@@ -67,6 +70,7 @@ impl FromStr for Op {
             "unplug" => Ok(Self::Unplug),
             "hibernate" => Ok(Self::Hibernate),
             "pause" => Ok(Self::Pause),
+            "crash" => Ok(Self::Crash),
             _ => anyhow::bail!("unknown operation: {name}"),
         }
     }
