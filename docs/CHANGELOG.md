@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.4.0...v0.4.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **faults:** write lost-write probe results under repo root results/ ([#69](https://github.com/maziazi-labs/virtax-restore-drill/issues/69)) ([7b47082](https://github.com/maziazi-labs/virtax-restore-drill/commit/7b47082e1587bbca74d5006533eb92a200f26d21))
+
 ## [0.4.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.3.0...v0.4.0) (2026-12-28)
 
 
