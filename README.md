@@ -9,9 +9,9 @@ real virtax, starts a fork from every point, and records the sequences after whi
 Everything here was built during the hackathon, from the first commit on 25 December 2026: `drill`, the shell scripts,
 the workflows and the runs in this README. The optional milestones were decided on evidence:
 
-- **v0.5.0, fault mode:** the probe in
-  [hunt 52677979281](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52677979281) lost a write in 5 of 5
-  tries with `virtax-storage` killed, and 0 of 5 without the kill. Fault mode is tracked in
+- **v0.5.0, fault mode:** the job log of
+  [hunt 52677979281](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52677979281) shows a write lost in 5 of
+  5 tries with `virtax-storage` killed, and 0 of 5 without the kill. Fault mode is tracked in
   [#25](https://github.com/maziazi-labs/virtax-restore-drill/issues/25) and is not in this build yet.
 - **v0.6.0, the point check:** tracked in [#26](https://github.com/maziazi-labs/virtax-restore-drill/issues/26) and not in
   this build yet.
@@ -34,7 +34,8 @@ reports add up to:
 
 Every sequence was judged once, so `passed` means it did not fail in one try. `refused` and `unclear` never count as a pass.
 Both runs are red on GitHub because cleanup could not remove some machines; the ten reports are complete, and `drill summary`
-exits successfully with its gates met. [docs/public/results.md](docs/public/results.md) has the details.
+on them exits successfully with its gates met (checked locally from the two runs' artifacts; see [Run it](#run-it)).
+[docs/public/results.md](docs/public/results.md) has the details.
 
 ## Confirmed findings
 
@@ -108,16 +109,25 @@ sequence five times.
 | `scripts/virtax-up.sh` | install step of [sweep (1) in hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161197935434): success |
 | `drill hunt --disposable --shard 1/10` | [sweep (1) of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161197935434): 78 trials, report complete, job red at cleanup |
 | `drill replay --disposable --times 5 capture capture plug` | [replay (capture capture plug) of hunt 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872293): job green, `drill exited with 1` (a finding, as expected) |
-| `drill summary results/` | [summary of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161231644438) ran while shard 8 was incomplete (35 sequences in no report) and exited 1; after [shard 8 of hunt 52173097138](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52173097138) the ten reports make `drill summary results/` exit 0 with `K1: met`, `K2 (sweep): met` |
+
+No single GitHub run held all ten sweep reports, so no run shows `drill summary results/` exiting 0: the
+[summary job of hunt 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262/job/161231644438)
+ran while shard 8 was incomplete (35 sequences in no report) and exited 1, and the summary job of
+[hunt 52173097138](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52173097138) failed because that run
+carried shard 8 alone. The exit 0 result, `K1: met` and `K2 (sweep): met`, was checked locally on the ten artifacts
+downloaded from those two runs.
 
 `drill` is `cargo run --release --`, or `target/release/drill` after `cargo build --release`. On GitHub,
-**Actions → hunt → Run workflow** runs a `sweep`, `replay`, `seeds`, `demo` or `faults-probe`; the report is in the run's
-artifacts. Those five modes ran on empty runners in
+**Actions → hunt → Run workflow** runs a `sweep`, `replay`, `seeds`, `demo` or `faults-probe`. Reports are in the run's
+artifacts, except `faults-probe` ([hunt 52677979281](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52677979281)),
+which uploaded none yet: its counts (5 of 5 with the kill, 0 of 5 without) are in the job log, and
+[#65](https://github.com/maziazi-labs/virtax-restore-drill/issues/65) tracks the missing artifact. Those five modes ran
+on empty runners in
 [sweep 52131016262](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262),
 [replay 52242036938](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938),
-[seeds 52262984750](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52262984750),
-[seeds 52263306178](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263306178),
-[seeds 52263321364](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263321364),
+[seeds 52262984750](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52262984750) (red at cleanup),
+[seeds 52263306178](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263306178) (green),
+[seeds 52263321364](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263321364) (red at cleanup),
 [demo 52241216195](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52241216195) and
 [faults-probe 52677979281](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52677979281). An earlier
 prototype search is [run 51720140152](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152).
