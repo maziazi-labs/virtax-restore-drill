@@ -495,6 +495,12 @@ impl Source for LoggedSource {
         result
     }
 
+    async fn crash(&mut self) -> Result<(), Trouble> {
+        let result = self.inner.crash().await;
+        self.note_result("crash", &result, |_| "done".to_owned());
+        result
+    }
+
     async fn read(&mut self) -> Result<Witness, Trouble> {
         let result = self.inner.read().await;
         self.note_result("read", &result, |witness| {

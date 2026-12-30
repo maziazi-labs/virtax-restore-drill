@@ -179,6 +179,7 @@ fn points_are_judged_with_the_writes_before_their_capture() {
         drill::cluster::Look::Runs(Witness {
             memory: vec![0, 1, 2],
             disk: vec![0, 1],
+            blocks: Vec::new(),
         }),
     );
     let result =
@@ -214,6 +215,7 @@ fn a_point_may_hold_a_write_asked_later_in_the_sequence() {
         drill::cluster::Look::Runs(Witness {
             memory: vec![0, 1],
             disk: vec![0, 1],
+            blocks: Vec::new(),
         }),
     );
     let result = run(&cluster, &[Op::Capture, Op::Write]).expect("trial succeeded");
@@ -270,6 +272,7 @@ fn r4_source_lost_from_the_last_witness_uses_the_sequence_length_as_step() {
     let cluster = MadeUp::new().source_witness(Witness {
         memory: vec![0, 1],
         disk: vec![0],
+        blocks: Vec::new(),
     });
     let result = run(&cluster, &[Op::Write, Op::Capture]).expect("trial succeeded");
     assert_eq!(result.outcome, Outcome::Failed);

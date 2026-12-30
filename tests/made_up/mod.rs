@@ -86,6 +86,7 @@ fn healthy() -> Witness {
     Witness {
         memory: vec![0],
         disk: vec![0],
+        blocks: Vec::new(),
     }
 }
 
@@ -258,6 +259,7 @@ impl Source for Machine {
                 Look::Runs(Witness {
                     memory: s.memory.clone(),
                     disk: s.disk.clone(),
+                    blocks: Vec::new(),
                 })
             });
         s.next_point += 1;
@@ -281,6 +283,10 @@ impl Source for Machine {
         next_step(&self.0).map(|_| ())
     }
 
+    async fn crash(&mut self) -> Result<(), Trouble> {
+        next_step(&self.0).map(|_| ())
+    }
+
     async fn read(&mut self) -> Result<Witness, Trouble> {
         let configured = self.0.borrow().read.clone();
         step_from(&self.0, configured)?;
@@ -288,6 +294,7 @@ impl Source for Machine {
         Ok(s.source_witness.clone().unwrap_or_else(|| Witness {
             memory: s.memory.clone(),
             disk: s.disk.clone(),
+            blocks: Vec::new(),
         }))
     }
 }

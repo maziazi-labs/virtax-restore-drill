@@ -439,6 +439,12 @@ impl Source for VirtaxSource {
         Ok(())
     }
 
+    async fn crash(&mut self) -> Result<(), Trouble> {
+        Err(Trouble::Broken(anyhow::anyhow!(
+            "fault mode crash is not implemented yet"
+        )))
+    }
+
     async fn read(&mut self) -> Result<Witness, Trouble> {
         source_witness(&self.id).await
     }
@@ -545,6 +551,7 @@ async fn read_witness_once(machine: &str) -> Result<Witness, Trouble> {
     Ok(Witness {
         memory: numbers(&memory),
         disk: numbers(&disk),
+        blocks: Vec::new(),
     })
 }
 
