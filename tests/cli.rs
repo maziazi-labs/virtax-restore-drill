@@ -8,11 +8,9 @@ fn drill(args: &[&str]) -> Output {
 }
 
 #[test]
-fn a_command_that_is_not_built_yet_never_looks_like_a_pass() {
+fn check_without_a_point_is_usage() {
     let output = drill(&["check"]);
     assert_eq!(output.status.code(), Some(2));
-    let said = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(said, "drill: check is not built yet\n");
 }
 
 #[test]

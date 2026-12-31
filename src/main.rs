@@ -43,8 +43,18 @@ enum Command {
     Replay(Replay),
     /// Add up the ten reports of a sweep and judge K1 and the sweep half of K2
     Summary(Summary),
-    /// Check one point of your own (not built yet)
-    Check,
+    /// Check one point of your own
+    Check(Check),
+}
+
+/// `drill check POINT [--check "COMMAND"]`
+#[derive(Args)]
+struct Check {
+    /// The point to check
+    point: String,
+    /// The command to run in a fork of the point
+    #[arg(long = "check")]
+    command: Option<String>,
 }
 
 /// `drill hunt --disposable [--up-to 4] [--shard K/N] [--seconds 3600] [--shrink-seconds 2400]`
@@ -103,11 +113,18 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
         Command::Hunt(args) => hunt(args),
         Command::Replay(args) => replay(args),
         Command::Summary(args) => summary(&args.directory),
-        Command::Check => {
-            eprintln!("drill: check is not built yet");
-            Ok(USAGE)
-        }
+        Command::Check(args) => check(args),
     }
+}
+
+/// Checks one point and answers the exit code of its verdict.
+fn check(args: Check) -> anyhow::Result<u8> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let verdict = runtime.block_on(drill::check::check(&args.point, args.command.as_deref()))?;
+    println!("{}", verdict.as_str());
+    Ok(verdict.exit_code())
 }
 
 /// Prints the summary and answers 0 only when no shard is missing and K1 and K2 are met.
