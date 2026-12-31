@@ -20,6 +20,7 @@
 //! - `changing-waiting`: when present, `machine get` shows a reason that changes every call
 //! - `changing-ids`: when present, `machine get` shows a reason that changes only in IDs and numbers
 //! - `point-failed`: when present, `point wait` fails and `point get` shows `failed` with this text
+//! - `shape`: the shape kind that `point get` shows, `efi` or `oci`
 //! - `gap-waiting`: when present, `machine get` shows a reason, then none, then the same reason again
 //! - `lose-create-id`: when present, `machine create` makes the machine and then dies by a signal
 //! - `unremovable`: text; a machine whose name contains it refuses `machine remove`
@@ -804,6 +805,9 @@ fn run(state: &mut State, dir: &Path, words: &Words, json: bool) -> Result<u8, F
                 "ready": point.ready,
                 "disks": point.disks.iter().map(|disk| json!({ "name": disk.name, "disk": disk.disk })).collect::<Vec<_>>(),
             });
+            if let Some(kind) = control(dir, "shape") {
+                answer["shape"] = json!({ "kind": kind });
+            }
             if let Some(failed) = control(dir, "point-failed") {
                 answer["failed"] = json!(failed);
             } else if let Some(failed) = &point.failed {

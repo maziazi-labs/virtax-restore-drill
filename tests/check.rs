@@ -5,7 +5,7 @@
 
 use std::env;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,32 +47,6 @@ impl Bench {
         fs::create_dir_all(dir.join("bin")).expect("a temporary directory");
         symlink(fake_vx(), dir.join("bin").join("vx")).expect("a vx link");
         Self { dir }
-    }
-
-    /// A bench whose `vx point get --json` marks every point as one of an `efi` machine.
-    fn new_efi() -> Self {
-        let bench = Self::new();
-        let link = bench.bin().join("vx");
-        fs::remove_file(&link).expect("remove the link");
-        let real = fake_vx();
-        let script = format!(
-            "#!/bin/sh\n\
-             if [ \"$1\" = point ] && [ \"$2\" = get ]; then\n\
-             \x20 case \" $* \" in\n\
-             \x20   *\" --json \"*)\n\
-             \x20     out=$(\"{}\" \"$@\") || exit $?\n\
-             \x20     printf '%s\\n' \"$out\" | sed 's/\"ready\":/\"shape\":{{\"cpus\":1,\"memory\":0,\"kind\":\"efi\",\"devices\":[]}},\"ready\":/'\n\
-             \x20     exit 0\n\
-             \x20     ;;\n\
-             \x20 esac\n\
-             fi\n\
-             exec \"{}\" \"$@\"\n",
-            real.display(),
-            real.display()
-        );
-        fs::write(&link, script).expect("the wrapper script");
-        fs::set_permissions(&link, fs::Permissions::from_mode(0o755)).expect("executable wrapper");
-        bench
     }
 
     fn bin(&self) -> PathBuf {
@@ -351,8 +325,9 @@ fn no_check_command_is_unproven() {
 
 #[test]
 fn an_efi_point_is_unproven() {
-    let bench = Bench::new_efi();
+    let bench = Bench::new();
     let point = make_point(&bench);
+    bench.control("shape", "efi");
     bench.clear_calls();
     let output = bench.run(&["check", &point, "--check", "cat /proof"]);
     assert_eq!(output.status.code(), Some(3), "stderr: {}", said(&output));
