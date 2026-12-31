@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [smoke, at-once, control, swapped-disk]
+        check: [smoke, at-once, control, swapped-disk, check]
     env:
       VIRTAX_VERSION: ${{ inputs.version || '0.1.20' }}
       TRIES: ${{ inputs.tries || '3' }}
@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the live test
-        if: matrix.check == 'swapped-disk'
+        if: matrix.check == 'swapped-disk' || matrix.check == 'check'
         timeout-minutes: 10
         run: cargo test --locked --test live --no-run
 
@@ -74,6 +74,14 @@ jobs:
           source .virtax/env
           echo "::add-mask::$VIRTAX_API_KEY"
           cargo test --locked --test live swapped_disk -- --ignored
+
+      - name: Check a healthy point and a #2058 point
+        if: matrix.check == 'check'
+        timeout-minutes: 15
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          cargo test --locked --test live check -- --ignored
 
       - name: Logs of virtax
         if: failure()
