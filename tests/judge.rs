@@ -7,6 +7,7 @@ fn witness(memory: &[u64], disk: &[u64]) -> Witness {
     Witness {
         memory: memory.to_vec(),
         disk: disk.to_vec(),
+        blocks: Vec::new(),
     }
 }
 

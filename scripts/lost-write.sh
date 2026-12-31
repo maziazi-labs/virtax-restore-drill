@@ -16,7 +16,11 @@ TRIES=${TRIES:-5}
 SETTLE=${SETTLE:-5} # seconds between writer start and the kill
 
 fail() { echo "lost-write: $*" >&2; exit 1; }
-cd "$(dirname "$0")"
+here=$(cd "$(dirname "$0")" && pwd)
+out=${OUT:-$here/../results}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cd "$here"
 # shellcheck source=scripts/lib.sh
 source ./lib.sh
 
@@ -28,8 +32,6 @@ systemctl is-active --quiet virtax-storage || fail "virtax-storage is not runnin
 host_ips=$(hostname -I 2>/dev/null || true)
 [[ " $host_ips " == *" ${VIRTAX_API:-} "* ]] || fail "VIRTAX_API must be an address of this server, not '${VIRTAX_API:-}'"
 
-mkdir -p "${OUT:-results}"
-out=$(cd "${OUT:-results}" && pwd)
 work=$(mktemp -d)
 tag=lost-write-$$
 net='' isolated='' image='' boot='' machine='' point=''

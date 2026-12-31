@@ -13,8 +13,8 @@ use drill::hunt::{About, Limits, Mode, Report, hunt as search};
 use drill::ops::{Op, Rng, all, generate, shard};
 use drill::report;
 use drill::summary::summarize;
-use drill::trial::{Outcome, Trial, trial};
-use drill::virtax::{Virtax, connect};
+use drill::trial::{Outcome, Trial, fault_trial, trial};
+use drill::virtax::{Virtax, api_is_this_server, connect, connect_with};
 
 /// Of a tool that is broken. Never 1: that is a finding.
 const BROKEN: u8 = 70;
@@ -43,8 +43,18 @@ enum Command {
     Replay(Replay),
     /// Add up the ten reports of a sweep and judge K1 and the sweep half of K2
     Summary(Summary),
-    /// Check one point of your own (not built yet)
-    Check,
+    /// Check one point of your own
+    Check(Check),
+}
+
+/// `drill check POINT [--check "COMMAND"]`
+#[derive(Args)]
+struct Check {
+    /// The point to check
+    point: String,
+    /// The command to run in a fork of the point
+    #[arg(long = "check")]
+    command: Option<String>,
 }
 
 /// `drill hunt --disposable [--up-to 4] [--shard K/N] [--seconds 3600] [--shrink-seconds 2400]`
@@ -90,7 +100,7 @@ struct Replay {
     /// How many times to run the sequence
     #[arg(long, default_value_t = 1)]
     times: u32,
-    /// Replay with a storage crash (not built yet)
+    /// Replay with a storage crash: the source runs a writer, and only `crash` and the other operations can be used
     #[arg(long)]
     faults: bool,
     /// The operations of the sequence, in order
@@ -103,11 +113,18 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
         Command::Hunt(args) => hunt(args),
         Command::Replay(args) => replay(args),
         Command::Summary(args) => summary(&args.directory),
-        Command::Check => {
-            eprintln!("drill: check is not built yet");
-            Ok(USAGE)
-        }
+        Command::Check(args) => check(args),
     }
+}
+
+/// Checks one point and answers the exit code of its verdict.
+fn check(args: Check) -> anyhow::Result<u8> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let verdict = runtime.block_on(drill::check::check(&args.point, args.command.as_deref()))?;
+    println!("{}", verdict.as_str());
+    Ok(verdict.exit_code())
 }
 
 /// Prints the summary and answers 0 only when no shard is missing and K1 and K2 are met.
@@ -255,12 +272,13 @@ fn replay(args: Replay) -> anyhow::Result<u8> {
         eprintln!("drill: replay needs --disposable");
         return Ok(USAGE);
     }
-    if args.faults {
-        eprintln!("drill: replay --faults is not built yet");
-        return Ok(USAGE);
-    }
     if args.times == 0 {
         eprintln!("drill: --times must be at least 1");
+        return Ok(USAGE);
+    }
+    if args.faults && !api_is_this_server() {
+        let api = env::var("VIRTAX_API").unwrap_or_default();
+        eprintln!("drill: VIRTAX_API must be an address of this server for --faults, not '{api}'");
         return Ok(USAGE);
     }
     let mut sequence = Vec::with_capacity(args.operations.len());
@@ -278,18 +296,22 @@ fn replay(args: Replay) -> anyhow::Result<u8> {
         eprintln!("drill: invalid sequence: {}", names.join(" "));
         return Ok(USAGE);
     }
+    if !args.faults && sequence.contains(&Op::Crash) {
+        eprintln!("drill: crash is only an operation of replay --faults");
+        return Ok(USAGE);
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(run_replay(&sequence, args.times))
+    runtime.block_on(run_replay(&sequence, args.times, args.faults))
 }
 
 /// Connects, runs the tries, writes `results/replay.json` after every try, and always closes the cluster.
-async fn run_replay(sequence: &[Op], times: u32) -> anyhow::Result<u8> {
+async fn run_replay(sequence: &[Op], times: u32, faults: bool) -> anyhow::Result<u8> {
     let began = Instant::now();
     // A report of an earlier run must not look like the report of this one when it stops before the first try.
     let _ = fs::remove_file(Path::new("results").join("replay.json"));
-    let inner = connect().await?;
+    let inner = connect_with(faults).await?;
     let cluster = Logged { inner, began };
     cluster.note("connect: done");
     let mut trials: Vec<Trial> = Vec::new();
@@ -299,6 +321,7 @@ async fn run_replay(sequence: &[Op], times: u32) -> anyhow::Result<u8> {
         &cluster,
         sequence,
         times,
+        faults,
         &mut trials,
         &mut found,
         &mut unjudged,
@@ -320,14 +343,23 @@ async fn run_tries(
     cluster: &Logged,
     sequence: &[Op],
     times: u32,
+    faults: bool,
     trials: &mut Vec<Trial>,
     found: &mut bool,
     unjudged: &mut bool,
 ) -> anyhow::Result<()> {
     let names: Vec<&str> = sequence.iter().map(|op| op.as_str()).collect();
     for attempt in 1..=times {
-        cluster.note(&format!("try {attempt}/{times}: {}", names.join(" ")));
-        let done = trial(cluster, sequence).await?;
+        cluster.note(&format!(
+            "try {attempt}/{times}: {}{}",
+            names.join(" "),
+            if faults { " (faults)" } else { "" }
+        ));
+        let done = if faults {
+            fault_trial(cluster, sequence).await?
+        } else {
+            trial(cluster, sequence).await?
+        };
         cluster.note(&format!(
             "try {attempt}/{times}: {} in {:.3} s, findings {}, refused {}, unclear {}, leftover {}",
             outcome_name(done.outcome),
@@ -495,10 +527,23 @@ impl Source for LoggedSource {
         result
     }
 
+    async fn crash(&mut self) -> Result<(), Trouble> {
+        let result = self.inner.crash().await;
+        self.note_result("crash", &result, |_| "done".to_owned());
+        result
+    }
+
     async fn read(&mut self) -> Result<Witness, Trouble> {
         let result = self.inner.read().await;
         self.note_result("read", &result, |witness| {
-            format!("memory {:?}, disk {:?}", witness.memory, witness.disk)
+            if witness.blocks.is_empty() {
+                format!("memory {:?}, disk {:?}", witness.memory, witness.disk)
+            } else {
+                format!(
+                    "memory {:?}, disk {:?}, blocks {:?}",
+                    witness.memory, witness.disk, witness.blocks
+                )
+            }
         });
         result
     }

@@ -1,13 +1,13 @@
 //! One trial: make a source machine, run a sequence of operations, look at every point and judge the source machine.
-//! "Architecture", "Results" and R4 of `docs/HANDOFF.md` say how it must behave.
+//! "Architecture", "Results", R4 and "Fault mode" of `docs/HANDOFF.md` say how it must behave.
 
 use std::time::Instant;
 
 use serde::Serialize;
 use serde::ser::SerializeSeq;
 
-use crate::cluster::{Cluster, Look, Source, Trouble};
-use crate::judge::{Finding, Kind, judge, wrong_with};
+use crate::cluster::{Cluster, Look, Source, Trouble, Witness};
+use crate::judge::{Finding, Kind, judge, judge_fault, wrong_with};
 use crate::ops::Op;
 
 /// Serializes one operation as its kebab-case name. `ops.rs` is outside this issue's write scope, so no `Serialize`
@@ -70,6 +70,16 @@ pub struct Trial {
 
 /// Runs one sequence on a made-up or real cluster. `Trouble::Broken` is passed on, never made into a result.
 pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Trial> {
+    run_trial(cluster, sequence, false).await
+}
+
+/// Runs one sequence in fault mode: the writer runs in the source machine, R5 judges the forks, and a pass
+/// counts only when the writer lived. Only `replay --faults` makes such a sequence.
+pub async fn fault_trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Trial> {
+    run_trial(cluster, sequence, true).await
+}
+
+async fn run_trial(cluster: &impl Cluster, sequence: &[Op], faults: bool) -> anyhow::Result<Trial> {
     let began = Instant::now();
     let leftover = cluster.clean().await?;
     let mut result = Trial {
@@ -128,6 +138,10 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
                 }
             }),
             Op::Pause => source.pause().await,
+            Op::Crash if faults => source.crash().await,
+            Op::Crash => Err(Trouble::Broken(anyhow::anyhow!(
+                "crash is only an operation of replay --faults"
+            ))),
         };
         match answer {
             Ok(()) => {}
@@ -159,48 +173,45 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
         }
     }
 
-    if !stopped {
-        // R4: the last witness of the source machine is judged at the length of the sequence.
-        match source.read().await {
-            Ok(witness) => {
-                if let Some(reason) = wrong_with(&witness, &completed, &asked) {
-                    result.findings.push(Finding {
-                        kind: Kind::SourceLost,
-                        step: sequence.len(),
-                        reason,
-                    });
+    if faults {
+        // Look at the points first: a look waits for `virtax-storage` to come back after a crash, and then
+        // the last numbers of the source tell whether the writer lived.
+        let captured = look_at_points(cluster, captures, &mut result, true, &asked).await?;
+        if !stopped {
+            match source.read().await {
+                Ok(witness) => {
+                    let alive = match (last_number(&witness), captured) {
+                        (Some(source), Some(captured)) => source > captured,
+                        (Some(source), None) => source > 0,
+                        (None, _) => false,
+                    };
+                    // A pass counts only when the writer lived. With a finding the trial failed anyway.
+                    if !alive && result.findings.is_empty() {
+                        result
+                            .unclear
+                            .push("the numbers of the source stopped rising".into());
+                    }
                 }
+                Err(trouble) => judge_source_trouble(trouble, sequence.len(), &mut result)?,
             }
-            Err(Trouble::Stuck(reason)) => result.findings.push(Finding {
-                kind: Kind::Stuck,
-                step: sequence.len(),
-                reason,
-            }),
-            Err(Trouble::Lost(reason)) => result.findings.push(Finding {
-                kind: Kind::SourceLost,
-                step: sequence.len(),
-                reason,
-            }),
-            Err(trouble) => result.unclear.push(trouble_reason(trouble)?),
         }
-    }
-
-    for (step, point, done) in captures {
-        let look = cluster.look(&point).await?;
-        let state = match &look {
-            Look::Runs(_) => "runs".to_string(),
-            Look::Dead(_) => "dead".to_string(),
-            Look::Stuck(_) => "stuck".to_string(),
-            Look::Failed(_) => "failed".to_string(),
-            Look::Unclear(_) => "unclear".to_string(),
-        };
-        result.points.push(PointSeen { step, state });
-        if let Look::Unclear(reason) = &look {
-            result.unclear.push(reason.clone());
+    } else {
+        if !stopped {
+            // R4: the last witness of the source machine is judged at the length of the sequence.
+            match source.read().await {
+                Ok(witness) => {
+                    if let Some(reason) = wrong_with(&witness, &completed, &asked) {
+                        result.findings.push(Finding {
+                            kind: Kind::SourceLost,
+                            step: sequence.len(),
+                            reason,
+                        });
+                    }
+                }
+                Err(trouble) => judge_source_trouble(trouble, sequence.len(), &mut result)?,
+            }
         }
-        if let Some(finding) = judge(&look, &done, &asked, step) {
-            result.findings.push(finding);
-        }
+        let _ = look_at_points(cluster, captures, &mut result, false, &asked).await?;
     }
 
     result.outcome = if !result.findings.is_empty() {
@@ -216,6 +227,67 @@ pub async fn trial(cluster: &impl Cluster, sequence: &[Op]) -> anyhow::Result<Tr
     };
     result.seconds = began.elapsed().as_secs_f64();
     Ok(result)
+}
+
+/// Looks at every captured point. In fault mode, answers the last number that the memory of any fork says.
+async fn look_at_points(
+    cluster: &impl Cluster,
+    captures: Vec<(usize, String, Vec<u64>)>,
+    result: &mut Trial,
+    faults: bool,
+    asked: &[u64],
+) -> anyhow::Result<Option<u64>> {
+    let mut latest = None;
+    for (step, point, done) in captures {
+        let look = cluster.look(&point).await?;
+        let state = match &look {
+            Look::Runs(_) => "runs".to_string(),
+            Look::Dead(_) => "dead".to_string(),
+            Look::Stuck(_) => "stuck".to_string(),
+            Look::Failed(_) => "failed".to_string(),
+            Look::Unclear(_) => "unclear".to_string(),
+        };
+        result.points.push(PointSeen { step, state });
+        if let Look::Unclear(reason) = &look {
+            result.unclear.push(reason.clone());
+        }
+        if faults {
+            if let Look::Runs(witness) = &look
+                && let Some(number) = last_number(witness)
+            {
+                latest = Some(latest.map_or(number, |old: u64| old.max(number)));
+            }
+            if let Some(finding) = judge_fault(&look, step) {
+                result.findings.push(finding);
+            }
+        } else if let Some(finding) = judge(&look, &done, asked, step) {
+            result.findings.push(finding);
+        }
+    }
+    Ok(latest)
+}
+
+/// The last number that the writer noted in memory, if it noted any.
+fn last_number(witness: &Witness) -> Option<u64> {
+    witness.memory.iter().copied().max()
+}
+
+/// What a failed read of the source machine means: R4 at the length of the sequence, or an unclear reason.
+fn judge_source_trouble(trouble: Trouble, step: usize, result: &mut Trial) -> anyhow::Result<()> {
+    match trouble {
+        Trouble::Stuck(reason) => result.findings.push(Finding {
+            kind: Kind::Stuck,
+            step,
+            reason,
+        }),
+        Trouble::Lost(reason) => result.findings.push(Finding {
+            kind: Kind::SourceLost,
+            step,
+            reason,
+        }),
+        trouble => result.unclear.push(trouble_reason(trouble)?),
+    }
+    Ok(())
 }
 
 /// The reason inside a `Trouble`, without its kind prefix. `Broken` is passed on, never made into a result.

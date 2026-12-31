@@ -19,6 +19,8 @@ pub enum Kind {
     Stuck,
     /// R4: the source machine does not survive. Decided by the trial, not here.
     SourceLost,
+    /// R5: the memory of the fork says m, and one of the numbers 1 to m is not on its disk.
+    LostWrite,
 }
 
 impl Kind {
@@ -29,6 +31,7 @@ impl Kind {
             Self::WrongData => "wrong-data",
             Self::Stuck => "stuck",
             Self::SourceLost => "source-lost",
+            Self::LostWrite => "lost-write",
         }
     }
 }
@@ -69,6 +72,31 @@ pub fn wrong_with(seen: &Witness, completed: &[u64], asked: &[u64]) -> Option<St
         return Some("there is a number that was never asked for".into());
     }
     None
+}
+
+/// R5: the memory of the fork says m, and one of the numbers 1 to m is not on its disk.
+///
+/// `memory` and `blocks` are what a fault-mode fork read: the numbers the writer noted and the numbers found
+/// in `/blocks`. An empty memory says nothing, and a number may appear twice.
+pub fn lost_write(seen: &Witness) -> Option<String> {
+    let m = seen.memory.iter().copied().max()?;
+    let blocks = seen.blocks.iter().copied().collect::<BTreeSet<_>>();
+    (1..=m)
+        .any(|number| !blocks.contains(&number))
+        .then(|| "a number in memory is not on disk".to_owned())
+}
+
+/// The finding that a look at a point proves in fault mode: R5 for a fork that runs, and R1 or R3 otherwise.
+pub fn judge_fault(look: &Look, step: usize) -> Option<Finding> {
+    if let Look::Runs(seen) = look {
+        let reason = lost_write(seen)?;
+        return Some(Finding {
+            kind: Kind::LostWrite,
+            step,
+            reason,
+        });
+    }
+    judge(look, &[], &[], step)
 }
 
 /// The finding that a look at a point proves, or `None` when it proves nothing.
