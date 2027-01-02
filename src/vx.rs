@@ -173,7 +173,7 @@ fn failed(code: i32, stderr: &[u8]) -> Trouble {
     } else {
         reason
     };
-    let no_capacity = has_word(&reason, "room") || has_word(&reason, "capacity");
+    let no_capacity = is_capacity_error(&reason);
     let no_answer = matches!(class.as_deref(), Some("exhausted" | "unavailable"))
         || code == EXHAUSTED
         || code == UNAVAILABLE
@@ -212,6 +212,18 @@ fn read_error(stderr: &str) -> (String, Option<String>) {
         }
     }
     (stderr.trim().to_owned(), None)
+}
+
+/// Whether a message names no room, no capacity, or insufficient host memory.
+///
+/// Virtax 0.1.24+ checks host memory before starting a fork and calls off the start with phrases such as
+/// `"the host has too little memory for it"` or `"lacks memory"`, which never name `"room"` or `"capacity"`.
+pub(crate) fn is_capacity_error(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    has_word(&lower, "room")
+        || has_word(&lower, "capacity")
+        || lower.contains("too little memory")
+        || lower.contains("lacks memory")
 }
 
 /// The same as the regular expression `\bword\b`: `word` with no letter, digit or `_` beside it.

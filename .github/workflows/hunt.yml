@@ -18,6 +18,7 @@ on:
         default: probe
         options:
           - probe
+          - preflight
           - replay
           - sweep
           - seeds
@@ -33,12 +34,19 @@ on:
         description: Replay with a storage crash (mode replay)
         type: boolean
         default: false
+      dm_flakey:
+        description: Back the local storage pool with dm-flakey no-journal ext4
+        type: boolean
+        default: false
       version:
         description: virtax release
         default: 0.1.20
       seconds:
         description: How long each seed searches, before shrinking (mode seeds)
         default: "480"
+      shrink_seconds:
+        description: Seconds allowed for shrinking after search (mode sweep/seeds)
+        default: "2400"
       length:
         description: Operations in a sequence (mode seeds)
         default: "8"
@@ -147,11 +155,13 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
         target: ${{ fromJSON(inputs.list || '["capture capture plug"]') }}
     env:
       VIRTAX_VERSION: ${{ inputs.version }}
       TIMES: ${{ inputs.times }}
+      DM_FLAKEY_POOL: ${{ inputs.dm_flakey && '1' || '0' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -174,6 +184,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           FAULTS: ${{ inputs.faults }}
+          JOB_INDEX: ${{ strategy.job-index }}
         run: |
           source .virtax/env
           echo "::add-mask::$VIRTAX_API_KEY"
@@ -182,9 +193,12 @@ jobs:
           faults=()
           if [ "$FAULTS" = "true" ]; then faults=(--faults); fi
           set +e
-          ./bin/drill replay --disposable --times "$TIMES" "${faults[@]}" "${operations[@]}" 2>&1 | tee results/replay.log
+          ./bin/drill replay --disposable --times "$TIMES" "${faults[@]}" "${operations[@]}" 2>&1 | tee "results/replay-${JOB_INDEX}.log"
           code=${PIPESTATUS[0]}
           set -e
+          if [ -f results/replay.json ]; then
+            cp results/replay.json "results/replay-${JOB_INDEX}.json"
+          fi
           echo "drill exited with $code"
           if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
             exit "$code"
@@ -209,10 +223,12 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
         shard: ${{ fromJSON(inputs.list || '[1,2,3,4,5,6,7,8,9,10]') }}
     env:
       VIRTAX_VERSION: ${{ inputs.version }}
+      SHRINK_SECONDS: ${{ inputs.shrink_seconds }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -237,7 +253,7 @@ jobs:
           source .virtax/env
           echo "::add-mask::$VIRTAX_API_KEY"
           mkdir -p results
-          ./bin/drill hunt --disposable --shard "$SHARD/10" | tee "results/sweep-$SHARD.log"
+          ./bin/drill hunt --disposable --shard "$SHARD/10" --shrink-seconds "$SHRINK_SECONDS" | tee "results/sweep-$SHARD.log"
 
       - name: Logs of virtax
         if: failure()
@@ -258,11 +274,13 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
         seed: ${{ fromJSON(inputs.list || '[1,2,3,4]') }}
     env:
       VIRTAX_VERSION: ${{ inputs.version }}
       SECONDS_TO_SEARCH: ${{ inputs.seconds }}
+      SHRINK_SECONDS: ${{ inputs.shrink_seconds }}
       LENGTH: ${{ inputs.length }}
     steps:
       - uses: actions/checkout@v7
@@ -288,7 +306,7 @@ jobs:
           source .virtax/env
           echo "::add-mask::$VIRTAX_API_KEY"
           mkdir -p results
-          ./bin/drill hunt --disposable --seed "$SEED" --length "$LENGTH" --seconds "$SECONDS_TO_SEARCH" | tee "results/seed-$SEED.log"
+          ./bin/drill hunt --disposable --seed "$SEED" --length "$LENGTH" --seconds "$SECONDS_TO_SEARCH" --shrink-seconds "$SHRINK_SECONDS" | tee "results/seed-$SEED.log"
 
       - name: Logs of virtax
         if: failure()
@@ -357,3 +375,118 @@ jobs:
           name: faults-probe
           path: results/
           if-no-files-found: error
+
+  preflight:
+    if: inputs.mode == 'preflight'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+      DM_FLAKEY_POOL: ${{ inputs.dm_flakey && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install virtax
+        timeout-minutes: 10
+        run: scripts/virtax-up.sh
+
+      - name: Verify release rules, live-VM dm-flakey cycle and alpine sqlite FIFO
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          mkdir -p results
+          {
+            echo "=== cluster version ==="
+            vx cluster version || true
+            echo "=== dmsetup table ==="
+            sudo -n dmsetup table virtax-pool || true
+            echo "=== alpine + sqlite FIFO check ==="
+            net=$(vx network create --name preflight-net --json | jq -r '.id')
+            img=$(vx disk from-image docker.io/library/alpine:3.21 --name preflight-img --json | jq -r '.id')
+            vx disk wait "$img"
+            boot=$(vx disk copy "$img" --name preflight-boot --json | jq -r '.id')
+            vx disk wait "$boot"
+            mch=$(vx machine create "$boot" --name preflight-mch --net "eth0=$net" --memory 256M --wait --json -- sh -c 'sleep 999999' | jq -r '.id')
+            # shellcheck disable=SC2016
+            vx machine exec --no-terminal "$mch" -- sh -c 'id -u; df -T /; apk add --no-cache sqlite >/dev/null && sqlite3 --version'
+            # shellcheck disable=SC2016
+            vx machine exec --no-terminal "$mch" -- sh -c '
+              mkdir -p /data /run
+              mkfifo /run/drill-wal.in /run/drill-wal.out
+              exec 3<>/run/drill-wal.in
+              exec 4<>/run/drill-wal.out
+              setsid sqlite3 /data/ledger.db <&3 >/run/drill-wal.log 2>/run/drill-wal.err &
+              cat <<SQL >/run/drill-wal.in
+          PRAGMA journal_mode=WAL;
+          PRAGMA synchronous=FULL;
+          PRAGMA busy_timeout=5000;
+          CREATE TABLE IF NOT EXISTS ledger (tx_id INTEGER PRIMARY KEY, payload TEXT NOT NULL, sha256 TEXT NOT NULL);
+          .once /run/drill-wal.out
+          SELECT '\''READY'\'';
+          SQL
+              IFS= read -r ready </run/drill-wal.out
+              echo "fifo_ready=$ready"
+              cat <<SQL >/run/drill-wal.in
+          BEGIN IMMEDIATE;
+          INSERT INTO ledger VALUES (1, '\''hello'\'', '\''abc'\'');
+          COMMIT;
+          .once /run/drill-wal.out
+          SELECT '\''COMMITTED'\'', 1, '\''abc'\'';
+          SQL
+              IFS= read -r ack </run/drill-wal.out
+              echo "fifo_ack=$ack"
+            '
+            if [ "$DM_FLAKEY_POOL" = "1" ]; then
+              echo "=== live-VM dm-flakey drop_writes + umount + e2fsck cycle ==="
+              read -r _ sectors _ dev _ < <(sudo -n dmsetup table virtax-pool)
+              sudo -n dmsetup reload virtax-pool --table "0 $sectors flakey $dev 0 0 1 1 drop_writes"
+              sudo -n dmsetup suspend --nolockfs --noflush virtax-pool
+              sudo -n dmsetup resume virtax-pool
+              sudo -n systemctl kill -s KILL virtax-storage || true
+              sudo -n systemctl stop virtax-storage || true
+              echo "fuser_after_stop:"
+              sudo -n fuser -m /var/lib/virtax/pool-mnt || echo "EMPTY"
+              sudo -n umount /var/lib/virtax/pool-mnt
+              sudo -n dmsetup reload virtax-pool --table "0 $sectors flakey $dev 0 1 0"
+              sudo -n dmsetup suspend --nolockfs --noflush virtax-pool
+              sudo -n dmsetup resume virtax-pool
+              sudo -n blockdev --flushbufs /dev/mapper/virtax-pool
+              echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
+              set +e
+              sudo -n e2fsck -fy /dev/mapper/virtax-pool
+              rc=$?
+              set -e
+              echo "e2fsck_rc=$rc"
+              [ "$rc" -le 2 ]
+              sudo -n mount -o errors=continue,sync /dev/mapper/virtax-pool /var/lib/virtax/pool-mnt
+              sudo -n systemctl reset-failed virtax-storage || true
+              sudo -n systemctl start virtax-storage
+              for _ in $(seq 1 30); do
+                if vx point list --json >/dev/null 2>&1; then
+                  echo "storage_recovered=ok"
+                  break
+                fi
+                sleep 1
+              done
+            fi
+            vx machine stop "$mch" --force --wait || true
+            vx machine remove "$mch" --disks all || true
+            vx disk remove "$img" || true
+            vx network remove "$net" || true
+            echo "=== PREFLIGHT_DONE ==="
+          } 2>&1 | tee results/preflight.log
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: preflight
+          path: results/
+          if-no-files-found: ignore

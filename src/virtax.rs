@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::process::Command;
 
 use crate::cluster::{Cluster, Look, Source, Trouble, Witness};
-use crate::vx::{inside, vx};
+use crate::vx::{inside, is_capacity_error, vx};
 
 /// The machine image when `IMAGE` is not set.
 const DEFAULT_IMAGE: &str = "docker.io/library/busybox:1.37";
@@ -251,22 +251,9 @@ fn machine_reason(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether a reason names no room or no capacity. These never make a dead point.
+/// Whether a reason names no room, no capacity, or insufficient host memory. These never make a dead point.
 fn has_room_or_capacity(reason: &str) -> bool {
-    has_word(reason, "room") || has_word(reason, "capacity")
-}
-
-/// The same as the regular expression `\bword\b`: `word` with no letter, digit or `_` beside it.
-fn has_word(text: &str, word: &str) -> bool {
-    let bytes = text.as_bytes();
-    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-    text.match_indices(word).any(|(at, _)| {
-        !at.checked_sub(1)
-            .is_some_and(|before| is_word(bytes[before]))
-            && !bytes
-                .get(at + word.len())
-                .is_some_and(|&after| is_word(after))
-    })
+    is_capacity_error(reason)
 }
 
 /// A reason without IDs and numbers, so that two reasons that differ only in those compare equal.
