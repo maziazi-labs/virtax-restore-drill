@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use clap::{Args, Parser, Subcommand};
 
 use drill::cluster::{Cluster, Look, Source, Trouble, Witness};
+use drill::dm_fault::{DmFault, run_dm_or_gc_trial, validate_gc_sequence};
 use drill::hunt::{About, Limits, Mode, Report, hunt as search};
 use drill::ops::{Op, Rng, all, generate, shard};
 use drill::report;
@@ -91,7 +92,7 @@ struct Summary {
     directory: PathBuf,
 }
 
-/// `drill replay --disposable [--times 1] [--faults] OPERATION...`
+/// `drill replay --disposable [--times 1] [--faults | --dm-fault MODE] [--check-gc] OPERATION...`
 #[derive(Args)]
 struct Replay {
     /// The cluster may be thrown away: replay makes and deletes machines
@@ -103,6 +104,12 @@ struct Replay {
     /// Replay with a storage crash: the source runs a writer, and only `crash` and the other operations can be used
     #[arg(long)]
     faults: bool,
+    /// Replay with a kernel dm-flakey block fault or offline pool bit-flip
+    #[arg(long, value_enum, conflicts_with = "faults")]
+    dm_fault: Option<DmFault>,
+    /// Remove the first captured point and verify the later point still restores intact (requires >= 2 captures)
+    #[arg(long)]
+    check_gc: bool,
     /// The operations of the sequence, in order
     #[arg(value_name = "OPERATION", required = true)]
     operations: Vec<String>,
@@ -276,9 +283,14 @@ fn replay(args: Replay) -> anyhow::Result<u8> {
         eprintln!("drill: --times must be at least 1");
         return Ok(USAGE);
     }
-    if args.faults && !api_is_this_server() {
+    if (args.faults || args.dm_fault.is_some()) && !api_is_this_server() {
         let api = env::var("VIRTAX_API").unwrap_or_default();
-        eprintln!("drill: VIRTAX_API must be an address of this server for --faults, not '{api}'");
+        let flag = if args.faults {
+            "--faults"
+        } else {
+            "--dm-fault"
+        };
+        eprintln!("drill: VIRTAX_API must be an address of this server for {flag}, not '{api}'");
         return Ok(USAGE);
     }
     let mut sequence = Vec::with_capacity(args.operations.len());
@@ -300,10 +312,80 @@ fn replay(args: Replay) -> anyhow::Result<u8> {
         eprintln!("drill: crash is only an operation of replay --faults");
         return Ok(USAGE);
     }
+    if args.check_gc
+        && let Err(message) = validate_gc_sequence(&sequence)
+    {
+        eprintln!("drill: {message}");
+        return Ok(USAGE);
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(run_replay(&sequence, args.times, args.faults))
+    if args.dm_fault.is_some() || args.check_gc {
+        runtime.block_on(run_dm_or_gc_replay(
+            &sequence,
+            args.times,
+            args.dm_fault,
+            args.check_gc,
+        ))
+    } else {
+        runtime.block_on(run_replay(&sequence, args.times, args.faults))
+    }
+}
+
+/// Runs `replay` when `--dm-fault` and/or `--check-gc` are requested.
+async fn run_dm_or_gc_replay(
+    sequence: &[Op],
+    times: u32,
+    dm_fault: Option<DmFault>,
+    check_gc: bool,
+) -> anyhow::Result<u8> {
+    let began = Instant::now();
+    let _ = fs::remove_file(Path::new("results").join("replay.json"));
+    let names: Vec<&str> = sequence.iter().map(|op| op.as_str()).collect();
+    let mut trials: Vec<Trial> = Vec::new();
+    let mut found = false;
+    let mut unjudged = false;
+    for attempt in 1..=times {
+        note(
+            began,
+            &format!(
+                "try {attempt}/{times}: {}{}{}",
+                names.join(" "),
+                dm_fault
+                    .map(|mode| format!(" (dm-fault={mode})"))
+                    .unwrap_or_default(),
+                if check_gc { " (check-gc)" } else { "" }
+            ),
+        );
+        let done = run_dm_or_gc_trial(sequence, dm_fault, check_gc).await?;
+        note(
+            began,
+            &format!(
+                "try {attempt}/{times}: {} in {:.3} s, findings {}, refused {}, unclear {}, leftover {}",
+                outcome_name(done.outcome),
+                done.seconds,
+                done.findings.len(),
+                done.refused.len(),
+                done.unclear.len(),
+                done.leftover
+            ),
+        );
+        if !done.findings.is_empty() || done.outcome == Outcome::Failed {
+            found = true;
+        } else if matches!(done.outcome, Outcome::Refused | Outcome::Unclear) {
+            unjudged = true;
+        }
+        trials.push(done);
+        write_trials(&trials)?;
+    }
+    if found {
+        Ok(FINDING)
+    } else if unjudged {
+        Ok(UNJUDGED)
+    } else {
+        Ok(0)
+    }
 }
 
 /// Connects, runs the tries, writes `results/replay.json` after every try, and always closes the cluster.

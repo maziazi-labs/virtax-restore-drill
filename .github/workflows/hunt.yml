@@ -20,6 +20,7 @@ on:
           - probe
           - preflight
           - replay
+          - dm-fault
           - sweep
           - seeds
           - demo
@@ -61,7 +62,7 @@ defaults:
 
 jobs:
   build:
-    if: inputs.mode == 'replay' || inputs.mode == 'sweep' || inputs.mode == 'seeds'
+    if: inputs.mode == 'replay' || inputs.mode == 'dm-fault' || inputs.mode == 'sweep' || inputs.mode == 'seeds'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -441,13 +442,15 @@ jobs:
               echo "fifo_ack=$ack"
             '
             if [ "$DM_FLAKEY_POOL" = "1" ]; then
-              echo "=== live-VM dm-flakey drop_writes + umount + e2fsck cycle ==="
+              echo "=== live-VM dm-flakey drop_writes + umount + e2fsck + worker recovery cycle ==="
               read -r _ sectors _ dev _ < <(sudo -n dmsetup table virtax-pool)
               sudo -n dmsetup reload virtax-pool --table "0 $sectors flakey $dev 0 0 1 1 drop_writes"
               sudo -n dmsetup suspend --nolockfs --noflush virtax-pool
               sudo -n dmsetup resume virtax-pool
-              sudo -n systemctl kill -s KILL virtax-storage || true
-              sudo -n systemctl stop virtax-storage || true
+              sudo -n systemctl kill -s KILL virtax-storage virtax-worker || true
+              sudo -n systemctl stop virtax-storage virtax-worker || true
+              sudo -n fuser -km /var/lib/virtax/pool-mnt || true
+              sleep 0.2
               echo "fuser_after_stop:"
               sudo -n fuser -m /var/lib/virtax/pool-mnt || echo "EMPTY"
               sudo -n umount /var/lib/virtax/pool-mnt
@@ -463,15 +466,24 @@ jobs:
               echo "e2fsck_rc=$rc"
               [ "$rc" -le 2 ]
               sudo -n mount -o errors=continue,sync /dev/mapper/virtax-pool /var/lib/virtax/pool-mnt
-              sudo -n systemctl reset-failed virtax-storage || true
-              sudo -n systemctl start virtax-storage
+              sudo -n systemctl reset-failed virtax-storage virtax-worker || true
+              sudo -n systemctl start virtax-storage virtax-worker
               for _ in $(seq 1 30); do
-                if vx point list --json >/dev/null 2>&1; then
-                  echo "storage_recovered=ok"
+                if sudo -n systemctl is-active --quiet virtax-storage \
+                  && sudo -n systemctl is-active --quiet virtax-worker \
+                  && vx point list --json >/dev/null 2>&1; then
+                  echo "storage_and_worker_recovered=ok"
                   break
                 fi
                 sleep 1
               done
+              sleep 2
+              boot2=$(vx disk copy "$img" --name preflight-boot2 --json | jq -r '.id')
+              vx disk wait "$boot2"
+              mch2=$(vx machine create "$boot2" --name preflight-mch2 --net "eth0=$net" --memory 256M --wait --json -- sh -c 'sleep 999999' | jq -r '.id')
+              vx machine exec --no-terminal "$mch2" -- sh -c 'echo post_recovery_vm=ok'
+              vx machine stop "$mch2" --force --wait || true
+              vx machine remove "$mch2" --disks all || true
             fi
             vx machine stop "$mch" --force --wait || true
             vx machine remove "$mch" --disks all || true
@@ -488,5 +500,68 @@ jobs:
         if: always()
         with:
           name: preflight
+          path: results/
+          if-no-files-found: ignore
+
+  dm-fault:
+    if: inputs.mode == 'dm-fault'
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        target: ${{ fromJSON(inputs.list || '["--dm-fault drop-writes write capture","--dm-fault error-writes write capture","--check-gc write capture write capture","--dm-fault drop-writes --check-gc write capture write capture","--dm-fault corrupt-byte write capture"]') }}
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+      TIMES: ${{ inputs.times }}
+      DM_FLAKEY_POOL: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: drill
+          path: bin
+
+      - name: Install virtax
+        timeout-minutes: 10
+        run: |
+          chmod +x bin/drill
+          scripts/virtax-up.sh
+
+      - name: Run dm-fault / GC replay
+        timeout-minutes: 25
+        env:
+          TARGET: ${{ matrix.target }}
+          JOB_INDEX: ${{ strategy.job-index }}
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          mkdir -p results
+          read -r -a args <<< "$TARGET"
+          set +e
+          ./bin/drill replay --disposable --times "$TIMES" "${args[@]}" 2>&1 | tee "results/dm-fault-${JOB_INDEX}.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ -f results/replay.json ]; then
+            cp results/replay.json "results/dm-fault-${JOB_INDEX}.json"
+          fi
+          echo "drill exited with $code"
+          if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 3 ]; then
+            exit "$code"
+          fi
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dm-fault-${{ strategy.job-index }}
           path: results/
           if-no-files-found: ignore

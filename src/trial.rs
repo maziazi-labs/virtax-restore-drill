@@ -66,6 +66,16 @@ pub struct Trial {
     pub started: bool,
     pub leftover: usize,
     pub seconds: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faults: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_fault: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub check_gc: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub check_cow: bool,
 }
 
 /// Runs one sequence on a made-up or real cluster. `Trouble::Broken` is passed on, never made into a result.
@@ -93,6 +103,11 @@ async fn run_trial(cluster: &impl Cluster, sequence: &[Op], faults: bool) -> any
         started: false,
         leftover,
         seconds: 0.0,
+        faults,
+        dm_fault: None,
+        workload: None,
+        check_gc: false,
+        check_cow: false,
     };
 
     let mut source = match cluster.start().await {

@@ -119,8 +119,9 @@ unset XDG_RUNTIME_DIR
 bin/virtax-install up cluster.toml
 
 if [ "$DM_FLAKEY_POOL" = "1" ]; then
-    sudo mkdir -p /etc/systemd/system/virtax-storage.service.d
+    sudo mkdir -p /etc/systemd/system/virtax-storage.service.d /etc/systemd/system/virtax-worker.service.d
     printf '[Unit]\nStartLimitIntervalSec=0\n' | sudo tee /etc/systemd/system/virtax-storage.service.d/drill.conf >/dev/null
+    printf '[Unit]\nStartLimitIntervalSec=0\n' | sudo tee /etc/systemd/system/virtax-worker.service.d/drill.conf >/dev/null
     sudo systemctl daemon-reload
 fi
 
