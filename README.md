@@ -46,8 +46,8 @@ and every shorter sequence failed zero of five; `no` when a shorter sequence fai
 The two causes are known virtax issues:
 [#2058](https://github.com/boxd-sh/virtax/issues/2058) is a point taken with devices other than its machine's, and
 [#2051](https://github.com/boxd-sh/virtax/issues/2051) is a hibernation with a change of devices still under way. Both are
-closed upstream and fixed in later releases; these runs are on
-[virtax 0.1.20](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262), which has neither fix.
+closed upstream; the changes are in 0.1.21 and 0.1.22, and 0.1.27 is the latest release. These runs are on
+[virtax 0.1.20](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52131016262), which has neither change.
 
 Two things did not repeat: [two of five](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872184)
 tries of `pause plug unplug hibernate` passed, and [one of five](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872175)

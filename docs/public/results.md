@@ -41,6 +41,34 @@ Every group's finding came back on the new runner: each main sequence failed in 
 - 2 of the 5 tries of `pause plug unplug hibernate` passed.
 - 1 of the 5 tries of `plug capture unplug hibernate` (pattern B) failed as `dead-point` at step 1, `the state has 5 devices where the machine has 6`; the other 4 failed as `source-lost` at step 3, which is the kind the row counts.
 
+## A newer release
+
+Releases after 0.1.20 are out: 0.1.21 to 0.1.27. [0.1.27](https://github.com/boxd-sh/virtax/releases/tag/v0.1.27), published on 30
+December 2026, is the latest, and the installer and `vx` assets that `scripts/virtax-up.sh` names are present for it.
+
+The release notes name these changes for the two causes above:
+
+- [0.1.21](https://github.com/boxd-sh/virtax/releases/tag/v0.1.21): a capture waits for a change of devices under way and is
+  taken with the devices it names ([#2058](https://github.com/boxd-sh/virtax/issues/2058)).
+- [0.1.21](https://github.com/boxd-sh/virtax/releases/tag/v0.1.21): a hibernation waits for a change of devices still under way
+  ([#2051](https://github.com/boxd-sh/virtax/issues/2051)).
+- [0.1.22](https://github.com/boxd-sh/virtax/releases/tag/v0.1.22): a machine wakes from a state kept with other devices than
+  its machine has, with stand-ins ([#2051](https://github.com/boxd-sh/virtax/issues/2051)).
+
+No replay has been run on 0.1.27 yet: a run on GitHub needs the maintainer's approval first. The comparison has no candidate
+counts and no candidate run link, so those measurements are left unverified. When approved, `hunt.yml` repeats every sequence
+below 5 times on both versions with the same `list` and `-f version=0.1.20` or `-f version=0.1.27`, and the comparison cites
+both run URLs. A sequence whose candidate count is zero will be described as "did not fail in 5 tries", never "fixed".
+
+| Sequence | Kind | 0.1.20 failed | 0.1.20 judged | 0.1.27 failed | 0.1.27 judged | Run on 0.1.20 | Run on 0.1.27 |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| `plug capture capture unplug` | `dead-point` | 5 | 5 | not run | not run | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872198) | not run |
+| `capture capture plug` | `dead-point` | 5 | 5 | not run | not run | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872293) | not run |
+| `pause plug unplug hibernate` | `source-lost` | 3 | 5 | not run | not run | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872184) | not run |
+| `capture plug capture` | `stuck` | 5 | 5 | not run | not run | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872266) | not run |
+| `capture plug hibernate` | `stuck` | 5 | 5 | not run | not run | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872190) | not run |
+| `plug capture unplug hibernate` | `source-lost` | 4 | 4 | not run | not run | [job](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52242036938/job/161553872175) | not run |
+
 ## Random sequences
 
 [hunt 52262984750](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52262984750), [hunt 52263306178](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263306178) and [hunt 52263321364](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/52263321364) ran `-f mode=seeds` after the maintainer's OK. Each job ran `drill hunt --disposable --seed N --length 8 --seconds 480` on virtax 0.1.20, which searches random sequences of eight operations. Seeds 1 to 4 were used by the earlier prototype in [hunt 51720140152](https://github.com/maziazi-labs/virtax-restore-drill/actions/runs/51720140152), so the seeds below were not used before.
