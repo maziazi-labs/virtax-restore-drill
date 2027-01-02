@@ -8,14 +8,16 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 
+use drill::check::LockHeld;
 use drill::cluster::{Cluster, Look, Source, Trouble, Witness};
 use drill::dm_fault::{DmFault, run_dm_or_gc_trial, validate_gc_sequence};
 use drill::hunt::{About, Limits, Mode, Report, hunt as search};
 use drill::ops::{Op, Rng, all, generate, shard};
 use drill::report;
-use drill::summary::summarize;
+use drill::summary::{compare, summarize};
 use drill::trial::{Outcome, Trial, fault_trial, trial};
 use drill::virtax::{Virtax, api_is_this_server, connect, connect_with};
+use drill::workload::{Workload, run_sqlite_trial};
 
 /// Of a tool that is broken. Never 1: that is a finding.
 const BROKEN: u8 = 70;
@@ -48,14 +50,17 @@ enum Command {
     Check(Check),
 }
 
-/// `drill check POINT [--check "COMMAND"]`
+/// `drill check POINT [--check "COMMAND"]` or `drill check --sweep-orphans`
 #[derive(Args)]
 struct Check {
     /// The point to check
-    point: String,
+    point: Option<String>,
     /// The command to run in a fork of the point
     #[arg(long = "check")]
     command: Option<String>,
+    /// Remove orphaned `drill-check-*` resources left by crashed runs and exit
+    #[arg(long)]
+    sweep_orphans: bool,
 }
 
 /// `drill hunt --disposable [--up-to 4] [--shard K/N] [--seconds 3600] [--shrink-seconds 2400]`
@@ -85,14 +90,17 @@ struct Hunt {
     shrink_seconds: Option<u64>,
 }
 
-/// `drill summary DIRECTORY`
+/// `drill summary DIRECTORY [--vs BASELINE_DIR]`
 #[derive(Args)]
 struct Summary {
-    /// The directory that holds sweep-1.json to sweep-10.json
+    /// The directory that holds sweep-1.json to sweep-10.json (or candidate reports when `--vs` is given)
     directory: PathBuf,
+    /// Baseline report directory to compare against; outputs a Markdown regression diff table
+    #[arg(long)]
+    vs: Option<PathBuf>,
 }
 
-/// `drill replay --disposable [--times 1] [--faults | --dm-fault MODE] [--check-gc] OPERATION...`
+/// `drill replay --disposable [--times 1] [--faults | --dm-fault MODE] [--workload proof|sqlite] [--check-gc] [--check-cow] OPERATION...`
 #[derive(Args)]
 struct Replay {
     /// The cluster may be thrown away: replay makes and deletes machines
@@ -107,9 +115,15 @@ struct Replay {
     /// Replay with a kernel dm-flakey block fault or offline pool bit-flip
     #[arg(long, value_enum, conflicts_with = "faults")]
     dm_fault: Option<DmFault>,
+    /// Guest workload to verify (default: proof)
+    #[arg(long, value_enum, default_value_t = Workload::Proof)]
+    workload: Workload,
     /// Remove the first captured point and verify the later point still restores intact (requires >= 2 captures)
     #[arg(long)]
     check_gc: bool,
+    /// Fork two sibling clones and a fresh third clone to verify zero copy-on-write cross-fork bleeding
+    #[arg(long)]
+    check_cow: bool,
     /// The operations of the sequence, in order
     #[arg(value_name = "OPERATION", required = true)]
     operations: Vec<String>,
@@ -119,24 +133,64 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
         Command::Hunt(args) => hunt(args),
         Command::Replay(args) => replay(args),
-        Command::Summary(args) => summary(&args.directory),
+        Command::Summary(args) => summary(&args),
         Command::Check(args) => check(args),
     }
 }
 
-/// Checks one point and answers the exit code of its verdict.
+/// Checks one point (or sweeps orphaned `drill-check-*` resources) and answers the exit code.
 fn check(args: Check) -> anyhow::Result<u8> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let verdict = runtime.block_on(drill::check::check(&args.point, args.command.as_deref()))?;
-    println!("{}", verdict.as_str());
-    Ok(verdict.exit_code())
+    if args.sweep_orphans {
+        if args.point.is_some() || args.command.is_some() {
+            eprintln!("drill: --sweep-orphans cannot be combined with a point or --check");
+            return Ok(USAGE);
+        }
+        return match runtime.block_on(drill::check::sweep_orphans()) {
+            Ok(leftovers) => {
+                for leftover in &leftovers {
+                    eprintln!(
+                        "left behind {} {}: remove it with `{}`",
+                        leftover.kind, leftover.id, leftover.command
+                    );
+                }
+                println!("swept orphans: {} left behind", leftovers.len());
+                Ok(0)
+            }
+            Err(error) if error.downcast_ref::<LockHeld>().is_some() => {
+                eprintln!("drill: {error}");
+                Ok(USAGE)
+            }
+            Err(error) => Err(error),
+        };
+    }
+    let Some(point) = args.point else {
+        eprintln!("drill: check needs POINT or --sweep-orphans");
+        return Ok(USAGE);
+    };
+    match runtime.block_on(drill::check::check(&point, args.command.as_deref())) {
+        Ok(verdict) => {
+            println!("{}", verdict.as_str());
+            Ok(verdict.exit_code())
+        }
+        Err(error) if error.downcast_ref::<LockHeld>().is_some() => {
+            eprintln!("drill: {error}");
+            Ok(USAGE)
+        }
+        Err(error) => Err(error),
+    }
 }
 
-/// Prints the summary and answers 0 only when no shard is missing and K1 and K2 are met.
-fn summary(directory: &Path) -> anyhow::Result<u8> {
-    let summary = summarize(directory)?;
+/// Prints the summary (or `--vs` Markdown regression diff) and answers its exit code.
+fn summary(args: &Summary) -> anyhow::Result<u8> {
+    if let Some(baseline) = &args.vs {
+        let diff = compare(&args.directory, baseline)?;
+        print!("{diff}");
+        return Ok(if diff.has_regression() { NOT_MET } else { 0 });
+    }
+    let summary = summarize(&args.directory)?;
     print!("{summary}");
     Ok(if summary.met() { 0 } else { NOT_MET })
 }
@@ -318,10 +372,30 @@ fn replay(args: Replay) -> anyhow::Result<u8> {
         eprintln!("drill: {message}");
         return Ok(USAGE);
     }
+    if args.check_cow && !sequence.contains(&Op::Capture) {
+        eprintln!("drill: --check-cow requires at least 1 capture operation");
+        return Ok(USAGE);
+    }
+    if args.check_cow && args.workload != Workload::Sqlite {
+        eprintln!("drill: --check-cow requires --workload sqlite");
+        return Ok(USAGE);
+    }
+    if args.faults && args.workload == Workload::Sqlite {
+        eprintln!("drill: --workload sqlite cannot be combined with --faults (use --dm-fault)");
+        return Ok(USAGE);
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    if args.dm_fault.is_some() || args.check_gc {
+    if args.workload == Workload::Sqlite {
+        runtime.block_on(run_sqlite_replay(
+            &sequence,
+            args.times,
+            args.dm_fault,
+            args.check_gc,
+            args.check_cow,
+        ))
+    } else if args.dm_fault.is_some() || args.check_gc {
         runtime.block_on(run_dm_or_gc_replay(
             &sequence,
             args.times,
@@ -330,6 +404,63 @@ fn replay(args: Replay) -> anyhow::Result<u8> {
         ))
     } else {
         runtime.block_on(run_replay(&sequence, args.times, args.faults))
+    }
+}
+
+/// Runs `replay` when `--workload sqlite` is requested.
+async fn run_sqlite_replay(
+    sequence: &[Op],
+    times: u32,
+    dm_fault: Option<DmFault>,
+    check_gc: bool,
+    check_cow: bool,
+) -> anyhow::Result<u8> {
+    let began = Instant::now();
+    let _ = fs::remove_file(Path::new("results").join("replay.json"));
+    let names: Vec<&str> = sequence.iter().map(|op| op.as_str()).collect();
+    let mut trials: Vec<Trial> = Vec::new();
+    let mut found = false;
+    let mut unjudged = false;
+    for attempt in 1..=times {
+        note(
+            began,
+            &format!(
+                "try {attempt}/{times}: {} (workload=sqlite{}{}{})",
+                names.join(" "),
+                dm_fault
+                    .map(|mode| format!(", dm-fault={mode}"))
+                    .unwrap_or_default(),
+                if check_gc { ", check-gc" } else { "" },
+                if check_cow { ", check-cow" } else { "" },
+            ),
+        );
+        let done = run_sqlite_trial(sequence, dm_fault, check_gc, check_cow).await?;
+        note(
+            began,
+            &format!(
+                "try {attempt}/{times}: {} in {:.3} s, findings {}, refused {}, unclear {}, leftover {}",
+                outcome_name(done.outcome),
+                done.seconds,
+                done.findings.len(),
+                done.refused.len(),
+                done.unclear.len(),
+                done.leftover
+            ),
+        );
+        if !done.findings.is_empty() || done.outcome == Outcome::Failed {
+            found = true;
+        } else if matches!(done.outcome, Outcome::Refused | Outcome::Unclear) {
+            unjudged = true;
+        }
+        trials.push(done);
+        write_trials(&trials)?;
+    }
+    if found {
+        Ok(FINDING)
+    } else if unjudged {
+        Ok(UNJUDGED)
+    } else {
+        Ok(0)
     }
 }
 

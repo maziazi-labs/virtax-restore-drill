@@ -314,14 +314,14 @@ async fn wait_cluster_healthy() -> anyhow::Result<bool> {
 }
 
 /// Restores an offline bit-flipped byte in `POOL_IMG` on drop.
-struct ByteFlipGuard {
+pub(crate) struct ByteFlipGuard {
     offset: u64,
     original: u8,
     restored: bool,
 }
 
 impl ByteFlipGuard {
-    fn restore_sync(&mut self) {
+    pub(crate) fn restore_sync(&mut self) {
         if self.restored {
             return;
         }
@@ -350,10 +350,10 @@ impl Drop for ByteFlipGuard {
     }
 }
 
-/// Offline layer bit-flip: stops `virtax-storage` and `virtax-worker`, finds a non-zero data byte
-/// past the initial 1 MiB header of `POOL_IMG`, XORs it with `0xAA`, drops host page caches,
-/// and restarts both services.
-async fn corrupt_one_pool_byte() -> anyhow::Result<Option<ByteFlipGuard>> {
+/// Offline layer bit-flip: stops `virtax-storage` and `virtax-worker`, locates the last allocated
+/// data region in the sparse `POOL_IMG` (the most recently sealed point segment) via `SEEK_DATA`/
+/// `SEEK_HOLE`, flips a non-zero byte with `0xAA`, drops host page caches, and restarts both services.
+pub(crate) async fn corrupt_one_pool_byte() -> anyhow::Result<Option<ByteFlipGuard>> {
     let _ = sudo(
         &["systemctl", "stop", "virtax-storage", "virtax-worker"],
         CMD_LIMIT,
@@ -361,24 +361,36 @@ async fn corrupt_one_pool_byte() -> anyhow::Result<Option<ByteFlipGuard>> {
     .await;
     let find_script = format!(
         "python3 -c '
-import os
+import errno, os
 with open(\"{POOL_IMG}\", \"r+b\") as f:
-    f.seek(1 << 20)
-    off = 1 << 20
-    while True:
-        chunk = f.read(1 << 20)
-        if not chunk:
-            break
+    fd = f.fileno()
+    size = os.fstat(fd).st_size
+    regions = []
+    pos = 1 << 20
+    while pos < size:
+        try:
+            data = os.lseek(fd, pos, os.SEEK_DATA)
+        except OSError as e:
+            if e.errno == errno.ENXIO:
+                break
+            raise
+        hole = os.lseek(fd, data, os.SEEK_HOLE)
+        if hole > data:
+            regions.append((data, hole))
+        pos = hole
+    for start, end in reversed(regions):
+        cur = min(end, start + (1 << 20))
+        f.seek(start)
+        chunk = f.read(cur - start)
         for i, b in enumerate(chunk):
             if b != 0:
-                pos = off + i
-                f.seek(pos)
+                target = start + i
+                f.seek(target)
                 f.write(bytes([b ^ 0xAA]))
                 f.flush()
-                os.fsync(f.fileno())
-                print(f\"{{pos}} {{b}}\")
+                os.fsync(fd)
+                print(f\"{{target}} {{b}}\")
                 raise SystemExit(0)
-        off += len(chunk)
 '"
     );
     let out = sudo_ok(&["sh", "-c", &find_script]).await?;

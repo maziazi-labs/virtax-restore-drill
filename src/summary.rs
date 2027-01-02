@@ -1,7 +1,7 @@
 //! Adds up the ten reports of a sweep and judges K1 and the sweep half of K2.
 //! "Gates" and "Commands" of `docs/HANDOFF.md` say how it must behave.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
@@ -38,6 +38,23 @@ struct TrialRecord {
     #[serde(deserialize_with = "deserialize_ops")]
     sequence: Vec<Op>,
     outcome: OutcomeRecord,
+    #[serde(default)]
+    findings: Vec<FindingRecord>,
+    #[serde(default)]
+    faults: bool,
+    #[serde(default)]
+    dm_fault: Option<String>,
+    #[serde(default)]
+    workload: Option<String>,
+    #[serde(default)]
+    check_gc: bool,
+    #[serde(default)]
+    check_cow: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct FindingRecord {
+    kind: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -367,4 +384,290 @@ fn write_gate(f: &mut fmt::Formatter<'_>, name: &str, gate: &Gate) -> fmt::Resul
     } else {
         writeln!(f, "{name}: not met: {}", gate.reasons.join("; "))
     }
+}
+
+/// Regression status comparing a candidate directory against a baseline directory (`--vs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffStatus {
+    Fixed,
+    Persistent,
+    Regressed,
+    New,
+    Pass,
+}
+
+impl DiffStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "FIXED",
+            Self::Persistent => "PERSISTENT",
+            Self::Regressed => "REGRESSED",
+            Self::New => "NEW",
+            Self::Pass => "PASS",
+        }
+    }
+}
+
+/// Aggregated counts for one `(sequence, mode)` key on one side of a diff.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SideStats {
+    pub total: usize,
+    pub failed: usize,
+    pub refused: usize,
+    pub unclear: usize,
+    pub kind: Option<String>,
+}
+
+impl SideStats {
+    fn record(&mut self, trial: &TrialRecord) {
+        self.total += 1;
+        match trial.outcome {
+            OutcomeRecord::Failed => self.failed += 1,
+            OutcomeRecord::Refused => self.refused += 1,
+            OutcomeRecord::Unclear => self.unclear += 1,
+            OutcomeRecord::Passed => {}
+        }
+        if self.kind.is_none()
+            && let Some(first) = trial.findings.first()
+        {
+            self.kind = Some(first.kind.clone());
+        }
+    }
+
+    fn format_cell(&self) -> String {
+        if self.total == 0 {
+            return "—".to_owned();
+        }
+        let mut cell = format!("{}/{}", self.failed, self.total);
+        if self.failed > 0
+            && let Some(kind) = &self.kind
+        {
+            cell.push_str(&format!(" (`{kind}`)"));
+        } else if self.failed == 0 && self.refused > 0 {
+            cell.push_str(&format!(" ({} refused)", self.refused));
+        } else if self.failed == 0 && self.unclear > 0 {
+            cell.push_str(&format!(" ({} unclear)", self.unclear));
+        }
+        cell
+    }
+}
+
+/// One row of a `drill summary <candidate> --vs <baseline>` diff report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffRow {
+    pub sequence: String,
+    pub mode: String,
+    pub baseline: SideStats,
+    pub candidate: SideStats,
+    pub status: DiffStatus,
+}
+
+/// Cross-release regression diff report produced by [`compare`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffReport {
+    pub rows: Vec<DiffRow>,
+}
+
+impl DiffReport {
+    /// True when no sequence regressed from 0 failures in baseline to >0 failures in candidate.
+    pub fn has_regression(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.status == DiffStatus::Regressed)
+    }
+}
+
+impl fmt::Display for DiffReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "| Sequence | Mode | Baseline | Candidate | Status |")?;
+        writeln!(f, "| --- | --- | --- | --- | --- |")?;
+        for row in &self.rows {
+            writeln!(
+                f,
+                "| `{}` | `{}` | {} | {} | **{}** |",
+                row.sequence,
+                row.mode,
+                row.baseline.format_cell(),
+                row.candidate.format_cell(),
+                row.status.as_str(),
+            )?;
+        }
+        let fixed = self
+            .rows
+            .iter()
+            .filter(|r| r.status == DiffStatus::Fixed)
+            .count();
+        let persistent = self
+            .rows
+            .iter()
+            .filter(|r| r.status == DiffStatus::Persistent)
+            .count();
+        let regressed = self
+            .rows
+            .iter()
+            .filter(|r| r.status == DiffStatus::Regressed)
+            .count();
+        let new_findings = self
+            .rows
+            .iter()
+            .filter(|r| r.status == DiffStatus::New)
+            .count();
+        let pass = self
+            .rows
+            .iter()
+            .filter(|r| r.status == DiffStatus::Pass)
+            .count();
+        writeln!(
+            f,
+            "\nSummary: {fixed} fixed, {persistent} persistent, {regressed} regressed, {new_findings} new, {pass} pass."
+        )?;
+        writeln!(
+            f,
+            "Note: 0/N means the sequence did not fail in N candidate tries."
+        )
+    }
+}
+
+/// Compares all JSON reports (`sweep-*.json`, `seed-*.json`, `replay*.json`, `dm-fault*.json`,
+/// `verify*.json`) in `candidate` against `baseline` recursively.
+pub fn compare(candidate: &Path, baseline: &Path) -> anyhow::Result<DiffReport> {
+    let base_trials = load_all_trials(baseline)?;
+    let cand_trials = load_all_trials(candidate)?;
+
+    let mut base_map: BTreeMap<(String, String), SideStats> = BTreeMap::new();
+    for trial in &base_trials {
+        let key = (names(&trial.sequence), mode_label(trial));
+        base_map.entry(key).or_default().record(trial);
+    }
+
+    let mut cand_map: BTreeMap<(String, String), SideStats> = BTreeMap::new();
+    for trial in &cand_trials {
+        let key = (names(&trial.sequence), mode_label(trial));
+        cand_map.entry(key).or_default().record(trial);
+    }
+
+    let mut keys: Vec<(String, String)> = base_map
+        .keys()
+        .chain(cand_map.keys())
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    keys.sort();
+
+    let mut rows = Vec::with_capacity(keys.len());
+    for (sequence, mode) in keys {
+        let base = base_map
+            .remove(&(sequence.clone(), mode.clone()))
+            .unwrap_or_default();
+        let cand = cand_map
+            .remove(&(sequence.clone(), mode.clone()))
+            .unwrap_or_default();
+        let status = classify(&base, &cand);
+        rows.push(DiffRow {
+            sequence,
+            mode,
+            baseline: base,
+            candidate: cand,
+            status,
+        });
+    }
+
+    Ok(DiffReport { rows })
+}
+
+fn classify(base: &SideStats, cand: &SideStats) -> DiffStatus {
+    if base.failed > 0 && cand.total > 0 && cand.failed == 0 {
+        DiffStatus::Fixed
+    } else if base.failed > 0 && cand.failed > 0 {
+        DiffStatus::Persistent
+    } else if base.total > 0 && base.failed == 0 && cand.failed > 0 {
+        DiffStatus::Regressed
+    } else if base.total == 0 && cand.failed > 0 {
+        DiffStatus::New
+    } else {
+        DiffStatus::Pass
+    }
+}
+
+fn mode_label(trial: &TrialRecord) -> String {
+    let mut parts = Vec::new();
+    if let Some(workload) = &trial.workload
+        && workload != "proof"
+    {
+        parts.push(format!("workload={workload}"));
+    }
+    if trial.faults {
+        parts.push("faults".to_owned());
+    }
+    if let Some(dm_fault) = &trial.dm_fault {
+        parts.push(format!("dm-fault={dm_fault}"));
+    }
+    if trial.check_gc {
+        parts.push("check-gc".to_owned());
+    }
+    if trial.check_cow {
+        parts.push("check-cow".to_owned());
+    }
+    if parts.is_empty() {
+        "proof".to_owned()
+    } else {
+        parts.join(",")
+    }
+}
+
+fn load_all_trials(root: &Path) -> anyhow::Result<Vec<TrialRecord>> {
+    let mut json_files = Vec::new();
+    collect_json_files(root, &mut json_files)?;
+    json_files.sort();
+    let mut trials = Vec::new();
+    for path in json_files {
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        if let Ok(report) = serde_json::from_str::<Report>(&text)
+            && !report.results.is_empty()
+        {
+            trials.extend(report.results);
+            continue;
+        }
+        if let Ok(list) = serde_json::from_str::<Vec<TrialRecord>>(&text) {
+            trials.extend(list);
+            continue;
+        }
+        // An empty Report `{ "results": [] }` is still valid JSON with 0 trials.
+        if serde_json::from_str::<Report>(&text).is_ok() {
+            continue;
+        }
+        anyhow::bail!(
+            "{} is neither a drill hunt Report nor a replay Trial array",
+            path.display()
+        );
+    }
+    Ok(trials)
+}
+
+fn collect_json_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> anyhow::Result<()> {
+    let entries = fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let mut local_json = Vec::new();
+    for entry in entries {
+        let entry = entry.with_context(|| format!("reading entry in {}", dir.display()))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_json_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
+            local_json.push(path);
+        }
+    }
+    // Older CI artifacts uploaded both `replay.json` and a copy (`replay-N.json`, `dm-fault-N.json`,
+    // `verify-N.json`) in the same directory; skip the duplicate `replay.json` when a sibling exists.
+    let has_indexed = local_json
+        .iter()
+        .any(|p| p.file_name().and_then(|n| n.to_str()) != Some("replay.json"));
+    for path in local_json {
+        if has_indexed && path.file_name().and_then(|n| n.to_str()) == Some("replay.json") {
+            continue;
+        }
+        out.push(path);
+    }
+    Ok(())
 }

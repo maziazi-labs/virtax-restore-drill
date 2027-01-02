@@ -21,6 +21,7 @@ on:
           - preflight
           - replay
           - dm-fault
+          - verify
           - sweep
           - seeds
           - demo
@@ -62,7 +63,7 @@ defaults:
 
 jobs:
   build:
-    if: inputs.mode == 'replay' || inputs.mode == 'dm-fault' || inputs.mode == 'sweep' || inputs.mode == 'seeds'
+    if: inputs.mode == 'replay' || inputs.mode == 'dm-fault' || inputs.mode == 'verify' || inputs.mode == 'sweep' || inputs.mode == 'seeds'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -198,7 +199,7 @@ jobs:
           code=${PIPESTATUS[0]}
           set -e
           if [ -f results/replay.json ]; then
-            cp results/replay.json "results/replay-${JOB_INDEX}.json"
+            mv results/replay.json "results/replay-${JOB_INDEX}.json"
           fi
           echo "drill exited with $code"
           if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
@@ -548,7 +549,7 @@ jobs:
           code=${PIPESTATUS[0]}
           set -e
           if [ -f results/replay.json ]; then
-            cp results/replay.json "results/dm-fault-${JOB_INDEX}.json"
+            mv results/replay.json "results/dm-fault-${JOB_INDEX}.json"
           fi
           echo "drill exited with $code"
           if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 3 ]; then
@@ -563,5 +564,68 @@ jobs:
         if: always()
         with:
           name: dm-fault-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+
+  verify:
+    if: inputs.mode == 'verify'
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        target: ${{ fromJSON(inputs.list || '["--workload sqlite write write capture","--workload sqlite --check-cow write write capture","--workload sqlite --check-gc write capture write capture","--workload sqlite --dm-fault drop-writes write write capture","--workload sqlite --dm-fault error-writes write write capture"]') }}
+    env:
+      VIRTAX_VERSION: ${{ inputs.version }}
+      TIMES: ${{ inputs.times }}
+      DM_FLAKEY_POOL: ${{ inputs.dm_flakey && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: drill
+          path: bin
+
+      - name: Install virtax
+        timeout-minutes: 10
+        run: |
+          chmod +x bin/drill
+          scripts/virtax-up.sh
+
+      - name: Run SQLite WAL / COW / GC / dm-fault verification
+        timeout-minutes: 25
+        env:
+          TARGET: ${{ matrix.target }}
+          JOB_INDEX: ${{ strategy.job-index }}
+        run: |
+          source .virtax/env
+          echo "::add-mask::$VIRTAX_API_KEY"
+          mkdir -p results
+          read -r -a args <<< "$TARGET"
+          set +e
+          ./bin/drill replay --disposable --times "$TIMES" "${args[@]}" 2>&1 | tee "results/verify-${JOB_INDEX}.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ -f results/replay.json ]; then
+            mv results/replay.json "results/verify-${JOB_INDEX}.json"
+          fi
+          echo "drill exited with $code"
+          if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 3 ]; then
+            exit "$code"
+          fi
+
+      - name: Logs of virtax
+        if: failure()
+        run: sudo journalctl --no-pager -n 300 -u 'virtax-*' || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: verify-${{ strategy.job-index }}
           path: results/
           if-no-files-found: ignore
