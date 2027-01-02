@@ -923,9 +923,8 @@ async fn verify_cow_isolation(
                     let poison_cmd = format!(
                         "pkill -9 sqlite3 || true; \
                          echo POISON_A >/witness/cow_marker; \
-                         sqlite3 /data/ledger.db \"PRAGMA busy_timeout=5000; \
-                         INSERT OR REPLACE INTO ledger VALUES ({POISON_TX_ID}, 'POISON', 'POISON'); \
-                         PRAGMA wal_checkpoint(TRUNCATE);\"; \
+                         sqlite3 -cmd '.timeout 5000' /data/ledger.db \"INSERT OR REPLACE INTO ledger VALUES ({POISON_TX_ID}, 'POISON', 'POISON'); \
+                         PRAGMA wal_checkpoint(TRUNCATE);\" >/dev/null; \
                          sync"
                     );
                     match inside(&fork_a, &poison_cmd, EXEC_LIMIT).await {
@@ -1106,11 +1105,11 @@ pkill -9 sqlite3 || true
 ram_seq=$(cat /witness/ram_seq 2>/dev/null || true)
 cow_marker=$(cat /witness/cow_marker 2>/dev/null || true)
 echo 3 >/proc/sys/vm/drop_caches
-integrity=$(sqlite3 /data/ledger.db "PRAGMA busy_timeout=5000; PRAGMA integrity_check;" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+integrity=$(sqlite3 -cmd '.timeout 5000' /data/ledger.db "PRAGMA integrity_check;" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
 printf 'INTEGRITY=%s\n' "$integrity"
 printf 'RAM_SEQ=%s\n' "$ram_seq"
 printf 'COW_MARKER=%s\n' "$cow_marker"
-sqlite3 -separator '|' /data/ledger.db "PRAGMA busy_timeout=5000; SELECT tx_id, length(payload), sha256, payload FROM ledger ORDER BY tx_id;" | while IFS= read -r line; do
+sqlite3 -cmd '.timeout 5000' -separator '|' /data/ledger.db "SELECT tx_id, length(payload), sha256, payload FROM ledger ORDER BY tx_id;" | while IFS= read -r line; do
   printf 'ROW=%s\n' "$line"
 done
 "#;
