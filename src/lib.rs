@@ -3,6 +3,7 @@
 
 pub mod check;
 pub mod cluster;
+pub mod dm_fault;
 pub mod hunt;
 pub mod judge;
 pub mod ops;

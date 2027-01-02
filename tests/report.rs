@@ -55,6 +55,11 @@ fn trial(names: &[&str], outcome: Outcome) -> Trial {
         started: true,
         leftover: 0,
         seconds: 1.0,
+        faults: false,
+        dm_fault: None,
+        workload: None,
+        check_gc: false,
+        check_cow: false,
     }
 }
 
