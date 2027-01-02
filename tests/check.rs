@@ -105,6 +105,7 @@ impl Bench {
             .current_dir(&self.dir)
             .env("PATH", path)
             .env("FAKE_VX_DIR", self.state())
+            .env("DRILL_CHECK_LOCK", self.dir.join("drill-check.lock"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -426,5 +427,61 @@ fn what_stays_is_printed_with_the_command_that_removes_it() {
     assert!(
         printed.contains(&format!("vx machine remove {id} --disks all")),
         "no removal command printed: {printed}"
+    );
+}
+
+#[test]
+fn sweep_orphans_removes_leftover_check_resources_and_exits_0() {
+    let bench = Bench::new();
+    // Create an orphaned network named `drill-check-orphan-net` to simulate a SIGKILLed run.
+    let net = bench.vx_json(&[
+        "network",
+        "create",
+        "--name",
+        "drill-check-orphan-net",
+        "--json",
+    ]);
+    let net_id = net["id"].as_str().expect("net id").to_owned();
+    let keep = bench.vx_json(&["network", "create", "--name", "user-prod-net", "--json"]);
+    let keep_id = keep["id"].as_str().expect("keep id").to_owned();
+
+    let output = bench.run(&["check", "--sweep-orphans"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", said(&output));
+    assert!(stdout(&output).contains("swept orphans: 0 left behind"));
+
+    let state = bench.state_value();
+    let nets = state["networks"].as_array().expect("networks array");
+    assert!(
+        !nets
+            .iter()
+            .any(|n| n["id"].as_str() == Some(net_id.as_str())),
+        "orphan network should be removed: {nets:?}"
+    );
+    assert!(
+        nets.iter()
+            .any(|n| n["id"].as_str() == Some(keep_id.as_str())),
+        "unrelated user network must never be touched: {nets:?}"
+    );
+}
+
+#[test]
+fn lock_contention_returns_usage_exit_2() {
+    let bench = Bench::new();
+    let lock_path = bench.dir.join("drill-check.lock");
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .expect("open lock file");
+    lock_file.try_lock().expect("acquire exclusive lock");
+
+    let output = bench.run(&["check", "--sweep-orphans"]);
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", said(&output));
+    assert!(
+        said(&output).contains("already running"),
+        "expected lock message, got: {}",
+        said(&output)
     );
 }

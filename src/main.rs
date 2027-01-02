@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 
+use drill::check::LockHeld;
 use drill::cluster::{Cluster, Look, Source, Trouble, Witness};
 use drill::dm_fault::{DmFault, run_dm_or_gc_trial, validate_gc_sequence};
 use drill::hunt::{About, Limits, Mode, Report, hunt as search};
 use drill::ops::{Op, Rng, all, generate, shard};
 use drill::report;
-use drill::summary::summarize;
+use drill::summary::{compare, summarize};
 use drill::trial::{Outcome, Trial, fault_trial, trial};
 use drill::virtax::{Virtax, api_is_this_server, connect, connect_with};
 use drill::workload::{Workload, run_sqlite_trial};
@@ -49,14 +50,17 @@ enum Command {
     Check(Check),
 }
 
-/// `drill check POINT [--check "COMMAND"]`
+/// `drill check POINT [--check "COMMAND"]` or `drill check --sweep-orphans`
 #[derive(Args)]
 struct Check {
     /// The point to check
-    point: String,
+    point: Option<String>,
     /// The command to run in a fork of the point
     #[arg(long = "check")]
     command: Option<String>,
+    /// Remove orphaned `drill-check-*` resources left by crashed runs and exit
+    #[arg(long)]
+    sweep_orphans: bool,
 }
 
 /// `drill hunt --disposable [--up-to 4] [--shard K/N] [--seconds 3600] [--shrink-seconds 2400]`
@@ -86,11 +90,14 @@ struct Hunt {
     shrink_seconds: Option<u64>,
 }
 
-/// `drill summary DIRECTORY`
+/// `drill summary DIRECTORY [--vs BASELINE_DIR]`
 #[derive(Args)]
 struct Summary {
-    /// The directory that holds sweep-1.json to sweep-10.json
+    /// The directory that holds sweep-1.json to sweep-10.json (or candidate reports when `--vs` is given)
     directory: PathBuf,
+    /// Baseline report directory to compare against; outputs a Markdown regression diff table
+    #[arg(long)]
+    vs: Option<PathBuf>,
 }
 
 /// `drill replay --disposable [--times 1] [--faults | --dm-fault MODE] [--workload proof|sqlite] [--check-gc] [--check-cow] OPERATION...`
@@ -126,24 +133,64 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
         Command::Hunt(args) => hunt(args),
         Command::Replay(args) => replay(args),
-        Command::Summary(args) => summary(&args.directory),
+        Command::Summary(args) => summary(&args),
         Command::Check(args) => check(args),
     }
 }
 
-/// Checks one point and answers the exit code of its verdict.
+/// Checks one point (or sweeps orphaned `drill-check-*` resources) and answers the exit code.
 fn check(args: Check) -> anyhow::Result<u8> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let verdict = runtime.block_on(drill::check::check(&args.point, args.command.as_deref()))?;
-    println!("{}", verdict.as_str());
-    Ok(verdict.exit_code())
+    if args.sweep_orphans {
+        if args.point.is_some() || args.command.is_some() {
+            eprintln!("drill: --sweep-orphans cannot be combined with a point or --check");
+            return Ok(USAGE);
+        }
+        return match runtime.block_on(drill::check::sweep_orphans()) {
+            Ok(leftovers) => {
+                for leftover in &leftovers {
+                    eprintln!(
+                        "left behind {} {}: remove it with `{}`",
+                        leftover.kind, leftover.id, leftover.command
+                    );
+                }
+                println!("swept orphans: {} left behind", leftovers.len());
+                Ok(0)
+            }
+            Err(error) if error.downcast_ref::<LockHeld>().is_some() => {
+                eprintln!("drill: {error}");
+                Ok(USAGE)
+            }
+            Err(error) => Err(error),
+        };
+    }
+    let Some(point) = args.point else {
+        eprintln!("drill: check needs POINT or --sweep-orphans");
+        return Ok(USAGE);
+    };
+    match runtime.block_on(drill::check::check(&point, args.command.as_deref())) {
+        Ok(verdict) => {
+            println!("{}", verdict.as_str());
+            Ok(verdict.exit_code())
+        }
+        Err(error) if error.downcast_ref::<LockHeld>().is_some() => {
+            eprintln!("drill: {error}");
+            Ok(USAGE)
+        }
+        Err(error) => Err(error),
+    }
 }
 
-/// Prints the summary and answers 0 only when no shard is missing and K1 and K2 are met.
-fn summary(directory: &Path) -> anyhow::Result<u8> {
-    let summary = summarize(directory)?;
+/// Prints the summary (or `--vs` Markdown regression diff) and answers its exit code.
+fn summary(args: &Summary) -> anyhow::Result<u8> {
+    if let Some(baseline) = &args.vs {
+        let diff = compare(&args.directory, baseline)?;
+        print!("{diff}");
+        return Ok(if diff.has_regression() { NOT_MET } else { 0 });
+    }
+    let summary = summarize(&args.directory)?;
     print!("{summary}");
     Ok(if summary.met() { 0 } else { NOT_MET })
 }

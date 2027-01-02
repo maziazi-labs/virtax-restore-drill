@@ -539,3 +539,112 @@ fn the_total_comes_from_all_four_not_from_the_reports() {
         780
     );
 }
+
+#[test]
+fn summary_vs_compares_nested_replay_and_sweep_reports() {
+    let base = Bench::new();
+    let cand = Bench::new();
+
+    fs::create_dir_all(base.dir().join("job-0")).expect("base subdir");
+    fs::create_dir_all(cand.dir().join("job-0")).expect("cand subdir");
+
+    // Baseline: capture capture plug fails 2/2 (dead-point); write capture passes 2/2.
+    let base_replay = json!([
+        {
+            "sequence": ["capture", "capture", "plug"],
+            "outcome": "failed",
+            "findings": [{"kind": "dead-point", "step": 1, "reason": "mismatch"}]
+        },
+        {
+            "sequence": ["capture", "capture", "plug"],
+            "outcome": "failed",
+            "findings": [{"kind": "dead-point", "step": 1, "reason": "mismatch"}]
+        },
+        {
+            "sequence": ["write", "capture"],
+            "outcome": "passed",
+            "findings": []
+        }
+    ]);
+    fs::write(
+        base.dir().join("job-0/replay-0.json"),
+        serde_json::to_string_pretty(&base_replay).expect("json"),
+    )
+    .expect("write base");
+
+    // Candidate: capture capture plug passes 2/2 (FIXED); write capture still passes (PASS);
+    // new dm-fault error-writes fails 1/1 (NEW).
+    let cand_replay = json!([
+        {
+            "sequence": ["capture", "capture", "plug"],
+            "outcome": "passed",
+            "findings": []
+        },
+        {
+            "sequence": ["capture", "capture", "plug"],
+            "outcome": "passed",
+            "findings": []
+        },
+        {
+            "sequence": ["write", "capture"],
+            "outcome": "passed",
+            "findings": []
+        },
+        {
+            "sequence": ["write", "capture"],
+            "outcome": "failed",
+            "dm_fault": "error-writes",
+            "findings": [{"kind": "stuck", "step": 1, "reason": "timed out"}]
+        }
+    ]);
+    fs::write(
+        cand.dir().join("job-0/replay-0.json"),
+        serde_json::to_string_pretty(&cand_replay).expect("json"),
+    )
+    .expect("write cand");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_drill"))
+        .args(["summary", "--vs"])
+        .arg(base.dir())
+        .arg(cand.dir())
+        .output()
+        .expect("drill summary --vs");
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "stdout:\n{out}");
+    assert!(
+        out.contains("| `capture capture plug` | `proof` | 2/2 (`dead-point`) | 0/2 | **FIXED** |"),
+        "{out}"
+    );
+    assert!(
+        out.contains("| `write capture` | `dm-fault=error-writes` | — | 1/1 (`stuck`) | **NEW** |"),
+        "{out}"
+    );
+    assert!(
+        out.contains("| `write capture` | `proof` | 0/1 | 0/1 | **PASS** |"),
+        "{out}"
+    );
+    assert!(!out.to_lowercase().contains("safe"), "{out}");
+
+    // Now introduce a regression on `write capture` (proof): must exit 1.
+    let regressed = json!([
+        {
+            "sequence": ["write", "capture"],
+            "outcome": "failed",
+            "findings": [{"kind": "lost-write", "step": 1, "reason": "lost"}]
+        }
+    ]);
+    fs::write(
+        cand.dir().join("job-0/replay-0.json"),
+        serde_json::to_string_pretty(&regressed).expect("json"),
+    )
+    .expect("write regressed");
+    let reg_out = Command::new(env!("CARGO_BIN_EXE_drill"))
+        .args(["summary", "--vs"])
+        .arg(base.dir())
+        .arg(cand.dir())
+        .output()
+        .expect("drill summary --vs regressed");
+    let text = stdout(&reg_out);
+    assert_eq!(reg_out.status.code(), Some(1), "stdout:\n{text}");
+    assert!(text.contains("**REGRESSED**"), "{text}");
+}

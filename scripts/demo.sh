@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# One command on an empty server: build drill, install virtax, and show #2058 in three replays.
+# One command on an empty server: build drill, install virtax, and demonstrate restore verification.
+# On virtax 0.1.20 (default), shows #2058 (`capture capture plug` dead-point) in three replays.
+# On virtax >= 0.1.22 (e.g. VIRTAX_VERSION=0.1.30), verifies #2058 regression, SQLite WAL + COW
+# isolation, and snapshot-chain GC.
 # Installs virtax on THIS host: use a disposable server, virtax has no uninstall.
 #
 #   scripts/demo.sh
-#
-# Exits 0 only when a `dead-point` says `the state has N devices where the machine has M`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -16,10 +17,20 @@ command -v jq >/dev/null || fail "needs jq"
 sudo -n true 2>/dev/null || fail "needs sudo without a password"
 command -v cargo >/dev/null || fail "needs Rust: cargo is not found"
 
+VERSION=${VIRTAX_VERSION:-0.1.20}
 cargo build --release --locked
 scripts/virtax-up.sh
 # shellcheck source=/dev/null
 source .virtax/env
+
+if [ "$(printf '%s\n' 0.1.22 "$VERSION" | sort -V | head -n 1)" = 0.1.22 ]; then
+    echo "demo: verifying virtax $VERSION (#2058 regression, SQLite WAL + COW, snapshot GC)"
+    ./target/release/drill replay --disposable --times 1 capture capture plug
+    ./target/release/drill replay --disposable --times 1 --workload sqlite --check-cow write write capture
+    ./target/release/drill replay --disposable --times 1 --check-gc write capture write capture
+    echo "demo: virtax $VERSION passed #2058 regression, SQLite WAL + COW, and snapshot GC"
+    exit 0
+fi
 
 status=0
 ./target/release/drill replay --disposable --times 3 capture capture plug || status=$?

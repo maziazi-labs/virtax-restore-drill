@@ -1,7 +1,10 @@
 //! Check one point of your own: does it start, and does your application work in it?
 //! "Check" and "Commands" of `docs/HANDOFF.md` say how it must behave.
 
+use std::env;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::future::{Future, poll_fn};
+use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
@@ -9,10 +12,44 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use serde_json::Value;
+use thiserror::Error;
 
 use crate::cluster::{Look, Trouble};
 use crate::virtax::{ForkOptions, Started, with_fork};
 use crate::vx::{Said, inside, vx};
+
+/// Default exclusive lock path preventing overlapping `drill check` runs from sweeping each other.
+const DEFAULT_LOCK_PATH: &str = "/tmp/drill-check.lock";
+
+/// Returned when another `drill check` or `--sweep-orphans` process already holds the lock.
+#[derive(Debug, Error)]
+#[error("another drill check is already running (lock held at {0})")]
+pub struct LockHeld(pub PathBuf);
+
+fn acquire_check_lock() -> anyhow::Result<File> {
+    let path = env::var_os("DRILL_CHECK_LOCK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_LOCK_PATH));
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("opening check lock {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(LockHeld(path).into()),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("locking {}", path.display()))
+        }
+    }
+}
 
 /// The limit of the command that `--check` names.
 const CHECK_LIMIT: Duration = Duration::from_secs(30);
@@ -57,14 +94,24 @@ impl Verdict {
     }
 }
 
-/// Checks a point: waits for it, starts a fork in a network of its own, runs the command once and removes
-/// everything, also after Ctrl-C.
+/// Checks a point: acquires the exclusive check lock, sweeps any orphaned `drill-check-*`
+/// resources left by an earlier crashed run, waits for the point, starts a fork in a network of
+/// its own, runs the command once, and removes everything (also after Ctrl-C).
 pub async fn check(point: &str, command: Option<&str>) -> anyhow::Result<Verdict> {
+    let _lock = acquire_check_lock()?;
     let Some(command) = command else {
         return Ok(Verdict::Unproven);
     };
     if is_efi_point(point).await? {
         return Ok(Verdict::Unproven);
+    }
+    // Crash-safe startup orphan sweep: because we hold the exclusive lock, any pre-existing
+    // `drill-check-*` resources belong to a dead previous process (e.g. SIGKILL / host reboot).
+    if let Err(error) = cleanup(PREFIX).await {
+        if cleanup_was_broken(&error) {
+            return Err(error);
+        }
+        eprintln!("drill: startup orphan sweep could not reach cluster: {error:#}");
     }
     let prefix = new_prefix();
     let outcome = {
@@ -205,15 +252,23 @@ async fn run_command(fork: &str, command: &str) -> Result<Said, Trouble> {
     }
 }
 
+/// Acquires the exclusive check lock and removes all orphaned `drill-check-*` machines, points,
+/// disks, and networks left behind by earlier crashed runs.
+pub async fn sweep_orphans() -> anyhow::Result<Vec<Leftover>> {
+    let _lock = acquire_check_lock()?;
+    cleanup(PREFIX).await
+}
+
 struct Named {
     id: String,
     name: String,
 }
 
-struct Leftover {
-    kind: &'static str,
-    id: String,
-    command: String,
+/// One orphaned resource that could not be removed automatically.
+pub struct Leftover {
+    pub kind: &'static str,
+    pub id: String,
+    pub command: String,
 }
 
 /// Removes everything whose name begins with `prefix`, in the order machines, points, disks, networks.
