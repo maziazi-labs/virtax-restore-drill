@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.6.0...v0.6.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **virtax:** handle 0.1.30 memory errors, rules 16 and dm-flakey setup ([#80](https://github.com/maziazi-labs/virtax-restore-drill/issues/80)) ([b98d988](https://github.com/maziazi-labs/virtax-restore-drill/commit/b98d9884552361a64f4f7569ce34d08e795a20b5))
+
 ## [0.6.0](https://github.com/maziazi-labs/virtax-restore-drill/compare/v0.5.0...v0.6.0) (2026-12-31)
 
 
