@@ -7,6 +7,7 @@ set -euo pipefail
 
 VERSION=${VIRTAX_VERSION:-0.1.20}
 POOL_SIZE=${POOL_SIZE:-64GiB}
+DM_FLAKEY_POOL=${DM_FLAKEY_POOL:-0}
 releases=https://storage.googleapis.com/virtax-releases
 dir=$PWD/.virtax
 
@@ -50,6 +51,30 @@ sudo sysctl -qp /etc/sysctl.d/99-virtax-rp-filter.conf
 sudo iptables -I FORWARD -s 10.64.0.0/10 -j ACCEPT
 sudo iptables -I FORWARD -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 
+pool_file="/var/lib/virtax/pool.img"
+if [ "$DM_FLAKEY_POOL" = "1" ]; then
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq dmsetup psmisc "linux-modules-extra-$(uname -r)" || true
+    sudo modprobe dm_flakey || fail "dm_flakey kernel module is unavailable on $(uname -r)"
+    sudo mkdir -p /var/lib/virtax /var/lib/virtax/pool-mnt
+    if ! sudo dmsetup info virtax-pool >/dev/null 2>&1; then
+        sudo truncate -s "$POOL_SIZE" /var/lib/virtax/pool-backing.img
+        loop_dev=$(sudo losetup --find --show /var/lib/virtax/pool-backing.img)
+        sectors=$(sudo blockdev --getsz "$loop_dev")
+        sudo dmsetup create virtax-pool --table "0 $sectors flakey $loop_dev 0 1 0"
+        sudo mkfs.ext4 -q -F -O ^has_journal /dev/mapper/virtax-pool
+    fi
+    if ! mountpoint -q /var/lib/virtax/pool-mnt; then
+        sudo mount -o errors=continue,sync /dev/mapper/virtax-pool /var/lib/virtax/pool-mnt
+    fi
+    pool_file="/var/lib/virtax/pool-mnt/pool.img"
+fi
+
+raise_after_line=""
+if [ "$(printf '%s\n' 0.1.22 "$VERSION" | sort -V | head -n 1)" = 0.1.22 ]; then
+    raise_after_line="raise_after = 0"
+fi
+
 cat >cluster.toml <<TOML
 [release]
 url = "$releases"
@@ -59,6 +84,7 @@ version = "$VERSION"
 ssh = "$USER@$address"
 at = "$address"
 name_servers = ["1.1.1.1", "8.8.8.8"]
+$raise_after_line
 
 [[cluster.ranges]]
 name = "ports"
@@ -81,7 +107,7 @@ name = "ctl-0"
 name = "worker-0"
 
 [worker.storage.pools.local]
-file = "/var/lib/virtax/pool.img"
+file = "$pool_file"
 size = "$POOL_SIZE"
 
 [[ingress]]
@@ -89,14 +115,23 @@ name = "ingress-0"
 addresses = ["$address"]
 TOML
 
+unset XDG_RUNTIME_DIR
 bin/virtax-install up cluster.toml
+
+if [ "$DM_FLAKEY_POOL" = "1" ]; then
+    sudo mkdir -p /etc/systemd/system/virtax-storage.service.d
+    printf '[Unit]\nStartLimitIntervalSec=0\n' | sudo tee /etc/systemd/system/virtax-storage.service.d/drill.conf >/dev/null
+    sudo systemctl daemon-reload
+fi
 
 cat >"$dir/env" <<ENV
 export VIRTAX_API=$address
 export VIRTAX_API_KEY="\$(cat "$dir/.virtax-state/api-key")"
+export VIRTAX_VERSION=$VERSION
 export PATH="$dir/bin:\$PATH"
 ENV
 # shellcheck disable=SC1091
 source ./env
 vx node list
+vx cluster version || true
 echo "virtax-up: virtax $VERSION is ready. Run: source $dir/env"

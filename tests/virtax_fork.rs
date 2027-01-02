@@ -427,6 +427,29 @@ fn child_called_off() {
     assert!(began.elapsed() < Duration::from_secs(10));
 }
 
+#[test]
+fn a_called_off_start_with_too_little_memory_is_unclear() {
+    let bench = Bench::new();
+    run_child("child_called_off_too_little_memory", &bench);
+}
+
+#[test]
+#[ignore = "runs inside a child process whose PATH starts with the fake vx"]
+fn child_called_off_too_little_memory() {
+    let (point, network) = make_point(false);
+    control("stopped", "1");
+    control(
+        "called-off",
+        "the host has too little memory for it: it may take 0.5 GiB, and the host has 0.2 GiB available",
+    );
+    let began = Instant::now();
+    match fork_look(&point, &network, "drill-try-fork") {
+        Look::Unclear(reason) => assert!(reason.contains("too little memory"), "{reason}"),
+        other => panic!("expected Unclear for host memory exhaustion, got {other:?}"),
+    }
+    assert!(began.elapsed() < Duration::from_secs(10));
+}
+
 // --- Rules for a finding, R3: there is an answer ---
 
 #[test]

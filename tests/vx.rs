@@ -690,4 +690,22 @@ fn child_inside_missing_marker() {
         }
         other => panic!("expected Refused, got {other:?}"),
     }
+
+    // Virtax 0.1.24+ memory exhaustion messages must be Unclear, never Refused.
+    for message in [
+        "error: the host has too little memory for it: it may take 1 GiB, and the host has 0.5 GiB available\n",
+        "error: worker-0 Lacks Memory for this start\n",
+    ] {
+        let err = bench_file("err", message);
+        child_plan(&[("ERR", &err), ("EXIT", "1")]);
+        match block_on(vx(&["machine", "start", "mch_test"], limit)) {
+            Err(Trouble::Unclear(reason)) => {
+                assert!(
+                    reason.to_ascii_lowercase().contains("memory"),
+                    "unexpected reason: {reason}"
+                );
+            }
+            other => panic!("expected Unclear for {message:?}, got {other:?}"),
+        }
+    }
 }
