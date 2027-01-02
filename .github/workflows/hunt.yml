@@ -199,7 +199,7 @@ jobs:
           code=${PIPESTATUS[0]}
           set -e
           if [ -f results/replay.json ]; then
-            cp results/replay.json "results/replay-${JOB_INDEX}.json"
+            mv results/replay.json "results/replay-${JOB_INDEX}.json"
           fi
           echo "drill exited with $code"
           if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
@@ -549,7 +549,7 @@ jobs:
           code=${PIPESTATUS[0]}
           set -e
           if [ -f results/replay.json ]; then
-            cp results/replay.json "results/dm-fault-${JOB_INDEX}.json"
+            mv results/replay.json "results/dm-fault-${JOB_INDEX}.json"
           fi
           echo "drill exited with $code"
           if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 3 ]; then
@@ -612,7 +612,7 @@ jobs:
           code=${PIPESTATUS[0]}
           set -e
           if [ -f results/replay.json ]; then
-            cp results/replay.json "results/verify-${JOB_INDEX}.json"
+            mv results/replay.json "results/verify-${JOB_INDEX}.json"
           fi
           echo "drill exited with $code"
           if [ "$code" -ne 0 ] && [ "$code" -ne 1 ] && [ "$code" -ne 3 ]; then

@@ -648,14 +648,26 @@ fn load_all_trials(root: &Path) -> anyhow::Result<Vec<TrialRecord>> {
 
 fn collect_json_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> anyhow::Result<()> {
     let entries = fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let mut local_json = Vec::new();
     for entry in entries {
         let entry = entry.with_context(|| format!("reading entry in {}", dir.display()))?;
         let path = entry.path();
         if path.is_dir() {
             collect_json_files(&path, out)?;
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
-            out.push(path);
+            local_json.push(path);
         }
+    }
+    // Older CI artifacts uploaded both `replay.json` and a copy (`replay-N.json`, `dm-fault-N.json`,
+    // `verify-N.json`) in the same directory; skip the duplicate `replay.json` when a sibling exists.
+    let has_indexed = local_json
+        .iter()
+        .any(|p| p.file_name().and_then(|n| n.to_str()) != Some("replay.json"));
+    for path in local_json {
+        if has_indexed && path.file_name().and_then(|n| n.to_str()) == Some("replay.json") {
+            continue;
+        }
+        out.push(path);
     }
     Ok(())
 }
