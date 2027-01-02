@@ -13,3 +13,4 @@ pub mod summary;
 pub mod trial;
 pub mod virtax;
 pub mod vx;
+pub mod workload;
